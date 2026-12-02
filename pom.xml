@@ -88,7 +88,7 @@
     </issueManagement>
     
     <properties>
-        <revision>3.3.1.B</revision>
+        <revision>3.3.2.B</revision>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <!-- Compiler settings properties -->
@@ -153,7 +153,7 @@
         <byte-buddy-agent.version>1.17.8</byte-buddy-agent.version>
         <HikariCP.version>7.1.0</HikariCP.version>
         <jraft.groupId>com.github.heyoulin.sofa-jraft</jraft.groupId>
-        <jraft-core.version>1.4.1.1.B</jraft-core.version>
+        <jraft-core.version>1.4.1.2.B</jraft-core.version>
         <rpc-grpc-impl.version>${jraft-core.version}</rpc-grpc-impl.version>
         <rocksdb.version>11.8.1</rocksdb.version>
         <!-- gson version should follow grcp-core dependency -->
