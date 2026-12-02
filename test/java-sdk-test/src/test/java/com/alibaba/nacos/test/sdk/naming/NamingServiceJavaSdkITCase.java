@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.test.sdk.naming;
 
+import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.common.Constants;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.naming.NamingService;
@@ -30,9 +31,11 @@ import com.alibaba.nacos.api.naming.pojo.ListView;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
 import com.alibaba.nacos.api.naming.selector.NamingSelector;
 import com.alibaba.nacos.api.selector.NoneSelector;
+import com.alibaba.nacos.api.utils.json.JsonUtils;
 import com.alibaba.nacos.test.sdk.JavaSdkBaseITCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,8 +44,11 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -51,6 +57,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -411,6 +419,64 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
     }
 
     @Test
+    public void testCacheReplayAndPushNotificationFlags() throws Exception {
+        NamingService publisher = createNamingService();
+        Properties properties = sdkProperties();
+        properties.setProperty(PropertyKeyConst.NAMING_ASYNC_QUERY_SUBSCRIBE_SERVICE, "false");
+        properties.setProperty(PropertyKeyConst.NAMING_LOAD_CACHE_AT_START, "false");
+        NamingService subscriber = createNamingService(properties);
+        String serviceName = randomServiceName("notification-origin");
+        String groupName = randomGroup("naming");
+        int port = randomPort();
+        Instance instance = buildInstance(port, Constants.DEFAULT_CLUSTER_NAME);
+        BlockingQueue<NamingEvent> firstEvents = new LinkedBlockingQueue<>();
+        BlockingQueue<NamingEvent> secondEvents = new LinkedBlockingQueue<>();
+        EventListener first = event -> firstEvents.add((NamingEvent) event);
+        EventListener second = event -> secondEvents.add((NamingEvent) event);
+        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, instance));
+        addCleanup(() -> subscriber.unsubscribe(serviceName, groupName, first));
+        addCleanup(() -> subscriber.unsubscribe(serviceName, groupName, second));
+
+        instance.setWeight(1.0);
+        publisher.registerInstance(serviceName, groupName, instance);
+        waitUntil("instance should be visible before subscribing",
+                () -> containsInstance(publisher.getAllInstances(serviceName, groupName, false), port));
+        subscriber.subscribe(serviceName, groupName, first);
+        NamingEvent initial = firstEvents.poll(10, TimeUnit.SECONDS);
+        assertNotNull(initial, "cold subscription should deliver the current view");
+        assertTrue(containsInstance(initial.getInstances(), port));
+        assertEquals(1.0, findInstance(initial.getInstances(), port).getWeight());
+        // The subscription response and subscription-triggered push may race for the first diff.
+
+        subscriber.subscribe(serviceName, groupName, second);
+        NamingEvent replay = secondEvents.poll(10, TimeUnit.SECONDS);
+        assertNotNull(replay, "new listener should receive the cached view");
+        assertFalse(replay.isFromPush());
+        assertEquals(initial.getInstances(), replay.getInstances());
+        assertNull(firstEvents.poll(300, TimeUnit.MILLISECONDS),
+                "adding a listener must not replay the cache to existing listeners");
+
+        instance.setWeight(2.0);
+        publisher.registerInstance(serviceName, groupName, instance);
+        NamingEvent firstUpdate = firstEvents.poll(10, TimeUnit.SECONDS);
+        NamingEvent secondUpdate = secondEvents.poll(10, TimeUnit.SECONDS);
+        assertNotNull(firstUpdate, "existing listener should receive the update");
+        assertNotNull(secondUpdate, "new listener should receive the update");
+        assertTrue(firstUpdate.isFromPush());
+        assertTrue(secondUpdate.isFromPush());
+        assertEquals(2.0, findInstance(firstUpdate.getInstances(), port).getWeight());
+        assertEquals(firstUpdate.getInstances(), secondUpdate.getInstances());
+
+        subscriber.unsubscribe(serviceName, groupName, second);
+        subscriber.subscribe(serviceName, groupName, second);
+        NamingEvent resubscribed = secondEvents.poll(10, TimeUnit.SECONDS);
+        assertNotNull(resubscribed, "resubscribing listener should receive the current cached view");
+        assertFalse(resubscribed.isFromPush());
+        assertEquals(2.0, findInstance(resubscribed.getInstances(), port).getWeight());
+        assertNull(firstEvents.poll(300, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
     @EnabledIfSystemProperty(named = RECONNECT_ENABLED_PROPERTY, matches = "true")
     public void shouldRedoEphemeralRegistrationAndSubscriptionAfterRealServerRestart()
             throws Exception {
@@ -449,6 +515,10 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
                 RECONNECT_TIMEOUT_MILLIS,
                 () -> "DOWN".equals(publisher.getServerStatus())
                         && "DOWN".equals(subscriber.getServerStatus()));
+        assertTrue(containsInstance(subscriber.getAllInstances(serviceName, groupName, true),
+                beforeRestart.getPort()), "discovery with an active intent should keep the cached view while DOWN");
+        assertEquals(beforeRestart.getPort(),
+                subscriber.selectOneHealthyInstance(serviceName, groupName, true).getPort());
         writeMarker(downObserved, serviceName);
         waitForMarker(serverRestarted, "external harness should restart the standalone server");
 
@@ -488,6 +558,65 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
         waitUntil("subscribe=true cached service info should be refreshed after server push",
                 () -> !containsInstance(namingService.getAllInstances(serviceName, groupName,
                         true), instance.getPort()));
+    }
+
+    @Test
+    public void testCachedDiscoveryResubscribesAfterUnsubscribe() throws Exception {
+        NamingService publisher = createNamingService();
+        NamingService subscriber = createNamingService();
+        String serviceName = randomServiceName("cached-resubscribe");
+        String groupName = randomGroup("naming");
+        Instance first = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        Instance second = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        EventListener listener = event -> { };
+        addCleanup(() -> subscriber.unsubscribe(serviceName, groupName, listener));
+        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, second));
+        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, first));
+
+        publisher.registerInstance(serviceName, groupName, first);
+        waitUntil("the first instance should become visible",
+                () -> containsInstance(publisher.getAllInstances(serviceName, groupName, false), first.getPort()));
+        subscriber.subscribe(serviceName, groupName, listener);
+        assertTrue(containsInstance(subscriber.getAllInstances(serviceName, groupName, true), first.getPort()));
+        subscriber.unsubscribe(serviceName, groupName, listener);
+
+        publisher.registerInstance(serviceName, groupName, second);
+        waitUntil("the second instance should become visible remotely",
+                () -> containsInstance(publisher.getAllInstances(serviceName, groupName, false), second.getPort()));
+
+        assertTrue(containsInstance(subscriber.getAllInstances(serviceName, groupName, true), second.getPort()),
+                "discovery without an active intent should synchronously establish a new subscription");
+    }
+
+    @Test
+    public void testDiskCachedDiscoverySubscribesBeforeReturning(@TempDir Path cacheRoot)
+            throws Exception {
+        NamingService publisher = createNamingService();
+        String serviceName = randomServiceName("disk-cache");
+        String groupName = randomGroup("naming");
+        Instance stale = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        Instance current = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, current));
+        publisher.registerInstance(serviceName, groupName, current);
+        waitUntil("the current instance should become visible remotely",
+                () -> containsInstance(publisher.getAllInstances(serviceName, groupName, false), current.getPort()));
+
+        ServiceInfo cached = new ServiceInfo(groupName + "@@" + serviceName);
+        cached.addHost(stale);
+        Path cacheDir = Files.createDirectories(cacheRoot.resolve("nacos/naming/public"));
+        Path cacheFile = cacheDir.resolve(cached.getKeyEncoded());
+        Files.write(cacheFile, JsonUtils.toJson(cached).getBytes(StandardCharsets.UTF_8));
+        Properties properties = sdkProperties();
+        properties.setProperty(PropertyKeyConst.NAMESPACE, "public");
+        properties.setProperty("JM.SNAPSHOT.PATH", cacheRoot.toString());
+        properties.setProperty(PropertyKeyConst.NAMING_LOAD_CACHE_AT_START, "true");
+        properties.setProperty(PropertyKeyConst.NAMING_ASYNC_QUERY_SUBSCRIBE_SERVICE, "false");
+        NamingService subscriber = createNamingService(properties);
+
+        List<Instance> refreshed = subscriber.getAllInstances(serviceName, groupName, true);
+        assertTrue(containsInstance(refreshed, current.getPort()),
+                "disk cache without an active intent should still attempt synchronous subscription");
+        assertFalse(containsInstance(refreshed, stale.getPort()));
     }
 
     @Test

@@ -29,6 +29,16 @@
     <name>nacos-copilot ${project.version}</name>
     <url>https://nacos.io</url>
     
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.json</groupId>
+                <artifactId>json</artifactId>
+                <version>20260814</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    
     <dependencies>
         <dependency>
             <groupId>${project.groupId}</groupId>

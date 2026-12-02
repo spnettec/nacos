@@ -40,8 +40,8 @@ paths:
     post:
       summary: Dynamic Registry Introspection
       description: |
-        Aggregates statistical facets and bucketing over the matched search space.
-        Returns counts instead of ranked catalog entries.
+        Aggregates statistical facets and bucketing over the matched search space. 
+        Returns counts instead of ranked catalog entries. 
       operationId: exploreRegistry
       requestBody:
         required: true
@@ -133,7 +133,7 @@ components:
         filter:
           type: object
           description: |
-            Structured constraints. Keys are field paths (can be dot-separated for nested fields).
+            Structured constraints. Keys are field paths (can be dot-separated for nested fields). 
             Values are arrays or scalar values.
           additionalProperties:
             oneOf:

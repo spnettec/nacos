@@ -38,6 +38,41 @@ HTTP API IT CI and should build this module without executing SDK IT cases.
 Destructive restart and cluster cases run through
 [`../DEFAULT_AUTH_RELIABILITY_IT.md`](../DEFAULT_AUTH_RELIABILITY_IT.md).
 
+## Naming push notification flag (#15902)
+
+`NamingServiceJavaSdkITCase.testCacheReplayAndPushNotificationFlags` verifies cache replay
+to a new listener, no extra replay to an existing listener, server-push updates, and
+unsubscribe/resubscribe replay. Polling and startup disk-cache loading are disabled to
+isolate the push path.
+
+Client unit tests cover subscription-response/push races, legacy defaults, selector
+propagation, unchanged-view suppression, background queries, and failover changes/recovery.
+Standalone IT cannot reliably isolate polling from competing pushes or trigger failover
+through the public SDK. See `JAVA_SDK_IT_SCENARIOS.md` for the scenario matrix. No HTTP API
+or wire contract changes.
+
+## Card-level A2A security requirements (#15975, item 1)
+
+Card-level A2A security requirements (#15975, item 1) are covered by
+`A2aRadRoutingJavaSdkITCase.cardSecurityRequirementsSurviveQueryAndSubscription`:
+standard POJO publication, facade release/query, native RAD
+query/conversion, initial subscriptions, and changed latest-version callbacks
+over both gRPC and HTTP. Old-field-only 0.3 input and explicit empty new fields
+verify bidirectional projection, new-field precedence, and caller isolation.
+API/common unit tests cover malformed requirements, empty/absent values, mutable
+Java accessors, conflict precedence, inherited Card DTOs,
+and plain Jackson 2/3 mappers without registered modules. Boundary tests verify
+compatibility retry with original stored Card JSON and Maintainer HTTP responses.
+A2A handler/client unit tests cover typed gRPC release/query: standard requirements
+and 0.3 `security` are normalized; incompletely decoded flat new-field payloads
+are rejected without losing scopes. The standard SDK POJO cannot construct that
+historical malformed wire shape, so its rejection is covered at these boundaries
+rather than by the standalone SDK IT. Generic gRPC parsing remains unchanged.
+Skill-level requirements are a separate issue item.
+Requirements always use standard output and require upgraded decoders; legacy
+`security` retains the 0.3 flat shape. Existing surface classifications and totals
+remain unchanged.
+
 ## JSON Runtime Dependency Isolation (#15788)
 
 The `jackson3-sdk-test` profile verifies explicit Jackson 3 selection.
@@ -77,10 +112,10 @@ anonymous, read-write, read-only, and authenticated-no-permission identities
 through the shared `nacos.test.auth.*` properties. With auth enabled, every
 public Config, Naming, AI, and Lock functional IT uses the normal read-write
 identity; administrator credentials are reserved for Maintainer SDK fixture
-setup. `AuthEnabledJavaSdkITCase` verifies Config and Naming read/write action
-boundaries plus AI identity propagation through explicit HTTP, explicit gRPC,
-and AUTO for anonymous, invalid, authenticated-no-permission, read-only, and
-read-write callers. The invalid-credential/anonymous-AI assertion is retained
+setup. `AuthEnabledJavaSdkITCase` verifies Config, Naming, and Lock read/write
+action boundaries plus AI identity propagation through explicit HTTP, explicit
+gRPC, and AUTO for anonymous, invalid, authenticated-no-permission, read-only,
+and read-write callers. The invalid-credential/anonymous-AI assertion is retained
 but currently disabled as `DAUTH-F04`, because the rolled-back client behavior
 downgrades a failed explicit login to anonymous access.
 
@@ -96,9 +131,11 @@ peer-restart scenarios successfully; the Agent standalone restart and pinned-
 cluster-change methods remain explicitly disabled as `DAUTH-F05`. Synthetic
 Endpoint ports are allocated without reuse within the test JVM so multi-
 publisher scenarios cannot accidentally create the same natural key. The
-Lock functional lifecycle is authenticated, but authorization denial remains
-a precise gap because the current server Lock handler does not yet apply its
-documented `SignType.LOCK` guard.
+Lock functional lifecycle is authenticated, and the server Lock handler now
+applies its documented `SignType.LOCK` write guard: `AuthEnabledJavaSdkITCase`
+covers lock authorization denial for read-only, authenticated-no-permission,
+anonymous, and invalid-credential identities without side effects on locks
+held by the authorized identity.
 
 ## Scope extension API boundary coverage
 
@@ -114,16 +151,27 @@ coverage, not a new remote SDK surface; classifications/counts remain unchanged.
 | SDK interface | IT class | Status | Scenario coverage | Known gaps |
 | --- | --- | --- | --- | --- |
 | `ConfigService` | `ConfigServiceJavaSdkITCase` | Covered | Verifies factory creation, publish/query/getConfigWithResult/CAS/remove lifecycle, missing-result shape, missing/idempotent removal, standalone `addListener`, listener removal behavior, null listener rejection for add/sign/remove paths, client-side invalid parameter handling, valid `JSON` type metadata, unknown type compatibility, config filter request/response transformation, fuzzy-watch matched keys/add/delete/cancel behavior, missing config behavior, shutdown cleanup, Request/Result pattern API lifecycle (`GetConfigRequest`/`PublishConfigRequest`/`RemoveConfigRequest` with `PublishConfigResult`/`RemoveConfigResult`), CAS failure with detailed error code and message, and query result metadata assertion (content/md5/configType/encryptedDataKey). | `getConfig` timeout simulation is intentionally excluded from standalone Java SDK IT because it is not deterministic to force against the shared running server. Snapshot-switch initialization and cleanup failures are covered by `SnapShotSwitchTest`; standalone SDK IT does not currently isolate the JVM-global switch or inject local filesystem failures. |
-| `NamingService` | `NamingServiceJavaSdkITCase` | Partial | Verifies factory creation, explicit/default group registration, string and `Instance` overloads, cluster string overloads, duplicate register idempotency, single persistent instance lifecycle, missing/repeated deregister idempotency, batch register, empty batch register no-op behavior, partial batch deregister, current null-list batch pre-remote failure behavior, query/select/list/deregister lifecycle, subscribe=true cached refresh, service-list pagination and deprecated selector overload boundaries, cluster and metadata behavior, explicit unhealthy selection, disabled/zero-weight filtering, subscribe callback delivery, subscribe state, cluster and public selector listener filtering, fuzzy-watch matched service keys/add/cancel behavior, null listener no-op, unsubscribe-stop behavior, validation for blank service, null instance, blank instance IP, invalid port/cluster, invalid heartbeat metadata, persistent batch member, empty batch deregister, mismatched group prefix, missing service empty result, no-healthy selection failure, and shutdown cleanup. | Fuzzy-watch delete-service events are not stable through public instance deregistration because the SDK has no public service delete API. |
+| `NamingService` | `NamingServiceJavaSdkITCase` | Partial | Verifies factory creation, explicit/default group registration, string and `Instance` overloads, cluster string overloads, duplicate register idempotency, single persistent instance lifecycle, missing/repeated deregister idempotency, batch register, empty batch register no-op behavior, partial batch deregister, current null-list batch pre-remote failure behavior, query/select/list/deregister lifecycle, subscribe=true cached refresh, resubscription after unsubscribe, disk-cache initial subscription, opt-in real-restart coverage for cached discovery/healthy selection while DOWN and post-restart listener recovery, service-list pagination and deprecated selector overload boundaries, cluster and metadata behavior, explicit unhealthy selection, disabled/zero-weight filtering, subscribe callback delivery, subscribe state, cluster and public selector listener filtering, fuzzy-watch matched service keys/add/cancel behavior, null listener no-op, unsubscribe-stop behavior, validation for blank service, null instance, blank instance IP, invalid port/cluster, invalid heartbeat metadata, persistent batch member, empty batch deregister, mismatched group prefix, missing service empty result, no-healthy selection failure, and shutdown cleanup. | Fuzzy-watch delete-service events are not stable through public instance deregistration because the SDK has no public service delete API. |
 | `AiService` / `A2aService` | `AiServiceJavaSdkITCase`, `McpHttpClientJavaSdkITCase` | Partial | Runs stable MCP functionality only after the fixture reaches `LIFECYCLE_MANAGED`. Verifies factory creation, MCP gRPC/HTTP release/query/subscribe, omitted and explicit `createDraft=false` direct-online compatibility, `createDraft=true` draft creation, MCP latest-published and duplicate-version controlled errors, Tool/Resource content, direct MCP endpoint-spec release, versioned and default/latest HTTP MCP Endpoint register/query/idempotent-register/deregister for remote REF servers, missing MCP Endpoint controlled error, MCP stdio Endpoint controlled error, invalid HTTP arguments, A2A Agent Card release/query/subscribe/unsubscribe-stop, A2A latest-version behavior, A2A duplicate-version idempotency, A2A missing-card get behavior, single/batch/TLS A2A Endpoint registration with endpoint-detail assertion, current-value listener callbacks, missing-resource nullable MCP/A2A/Prompt subscribe shapes, Skill/AgentSpec HTTP fallback and missing-resource nullable shapes, missing Skill download controlled exception, SDK validation for MCP/A2A/Prompt/Skill/AgentSpec required parameters, Endpoint validation, batch Endpoint version mismatch, and shutdown cleanup. Cross-contract IT additionally verifies Endpoint pre-registration before definition, exact/latest subscription convergence, cached resubscribe polling, and Agent plus MCP publication redo through a real standalone restart. | MCP migration behavior is owned by `McpUpgradeMigrationJavaSdkITCase`; MCP unsubscribe-stop behavior and the remaining Prompt/Skill label-selection variants remain. No known first-version A2A AgentCard or Endpoint lifecycle gap remains. |
 | Historical `A2aService` Runtime migration | `A2aUpgradeMigrationJavaSdkITCase` | Covered | Against an `AUTO/SYNCING` release server, verifies old A2A single and complete-batch Endpoint publication into both historical exact-Version Naming and canonical RAD Runtime layouts, URI/path equality, independent multi-Version child publishers, one logical capacity charge across dual physical layouts, typed over-threshold rejection without cached retry state, slot reuse, connection-close cleanup, and fresh-publisher reuse. An opt-in controlled real restart keeps the SDK process alive and verifies redo of two exact Versions into both layouts plus isolated post-restart deregistration. Directed terminal methods retain one live publication through cutover, compare frozen shadow `true` and `false`, verify gRPC/HTTP Watch de-duplication, and restart a canonical-aware server locally configured as `LEGACY` to prove the marker remains authoritative. Directed three-member methods verify exact-Version replacement/deregistration through every Distro replica and a real 0/3-to-3/3 rolling cutover with fixed-node plus load-balanced reads. | A truly legacy-only binary cannot interpret the marker and remains a deployment/runbook exclusion rather than a destructive executable cluster case. |
 | Five-resource `AiService` transport matrix | `AiTransportResourceMatrixJavaSdkITCase` | Covered | Against one real standalone server, verifies Agent definition publication, Search, Discover, subscription, Runtime Endpoint publication and cleanup; MCP release/query/subscription; Prompt version query/subscription; Skill version ZIP download; AgentSpec load/subscription; and an ordinary Naming register/query/subscribe/deregister control under explicit `grpc`, explicit `http`, and `auto`. Agent and MCP protocol-neutral operations follow the selected transport. The dedicated A2A migration workflow repeats the matrix in `AUTO/SYNCING` and after terminal cutover to prove migration Marker, shadow, retry, and capacity state remain isolated without mixing those restarts into the functional job. Skill and AgentSpec polling/query/download use HTTP in all requested modes; the same matrix adds opposite resource overrides and native HTTP with an unreachable alternate gRPC port. | The matrix verifies current routing compatibility rather than adding gRPC implementations for Skill or AgentSpec. AUTO with deliberately unreachable gRPC is covered separately by `AgentDiscoveryServiceJavaSdkITCase`; shared Agent/MCP HTTP Client heartbeat and restart recovery are covered there as an opt-in directed test. |
 | `AiService.agent().publishAgent` | `AgentPublishJavaSdkITCase` | Partial | C05 replaces earlier equivalent-only behavior with first-Version submit, full draft replacement, non-draft no-op, direct/copy inputs and caller/governance isolation across HTTP/gRPC/AUTO. | C05 HTTP/gRPC/AUTO and two JSON adapters passed; auth and final matrix status are recorded in ADAPTATION_VALIDATION.md. |
 | `AgentDiscoveryService` / `AiService.agent()` | `AgentDiscoveryServiceJavaSdkITCase` | Partial | Verifies default/custom namespace isolation and binding; immutable caller models; literal, typed, paged, and convergent Search; omitted/latest/exact/label and fully filtered Discover; complete Endpoint replacement, idempotence, single-key/multi-key partial removal and final/whole-multi-key deregistration under grpc/http/auto, mixed unknown keys, preserved Endpoint fields and Version bindings, protocol isolation, two-publisher aggregation, pre-registration, Version ranges, and rollout-safe multi-Version pools. Subscription coverage includes subscribe-before-create `UNAVAILABLE` to complete `SNAPSHOT`, negotiated gRPC fingerprint Hint followed by authoritative Discover, generation-based HTTP Batch Long Poll, canonical intent sharing, multiple and throwing listeners, silent long-poll timeout, partial/final unsubscribe, resubscribe, shutdown suppression, complete-fingerprint de-duplication, local subscription capacity, authoritative server gRPC/HTTP Watch soft-watermark rejection/cleanup/reuse, HTTP growth quota rollback with pending-addition retention and recovery, and publication capacity/redo cleanup. Transport coverage includes HTTP/gRPC parity, stable cross-transport canonical fingerprints, AUTO with available gRPC, AUTO immediate HTTP Watch when gRPC remains STARTING, explicit HTTP independence, explicit GRPC no operation fallback, bounded polling compatibility fallback, validation/error mapping, default and Jackson 3 adapters, and reusable `AUTO`/`INDEX`/`SCAN` Search projection assertions. Legacy A2A coverage verifies canonical Console/RAD projection, exact-Version child publishers, SERVICE compatibility without Beta historical Naming dual-write, pre-registration, duplicate protection, multi-Version aggregation, and later canonical publication. One opt-in directed IT stops and restarts a real standalone server while the same SDK process verifies connection failure, protocol-neutral and legacy gRPC publication redo, shared Agent/MCP HTTP `50404` replay, restored MCP REF Runtime Endpoint visibility, gRPC Watch ability renegotiation and resubscription with a new connection-scoped key, HTTP Batch Long Poll recovery, Search convergence, and later Version/Endpoint callbacks. A second opt-in directed IT stops and restarts one node of a three-node cluster and verifies that independent gRPC and HTTP Watches converge both while the node is unavailable and after it rejoins, while omitted and exact selectors preserve their documented multi-Version semantics. A third opt-in directed IT pins gRPC and HTTP subscribers to node A, performs definition and Runtime mutations through A and B independently, and cross-validates every A-A/A-B callback against complete Discover fingerprints on both nodes. A fourth opt-in directed IT stops and restarts node B in that two-node topology, accepts temporary CP unavailability while the cluster lacks a majority, and verifies that the original A-side gRPC and HTTP Watches consume later B-owned definition and Runtime changes after quorum returns without resubscription. | The seven historical `DAUTH-F05` exclusions were restored in C09. Standalone restart and three pinned/rolling cluster cases still require their directed environments; their methods and fixed workflow ownership are listed in the [Agent functional matrix](AGENT_DISCOVERY_SDK_IT_SCENARIOS.md#fixed-reliability-workflow). Management-metadata subscription, public local-selection helpers, legacy Naming serviceName dual-write, and all-HTTP dual identity headers remain deferred. Ability changes after a successful connection, individual frame loss/ACK ambiguity, non-50404 heartbeat failures, rollback, and redo races remain deterministic unit-test scenarios rather than unstable shared-server fault injection. |
-| `LockService` | `LockServiceJavaSdkITCase` | Covered | Verifies factory creation, distributed lock acquire/compete/release/reacquire lifecycle, repeated release boundary, expiration-based reacquire, unsupported lock type and missing key error mapping, null lock-instance SDK boundary, direct `remoteTryLock`/`remoteReleaseLock`, shutdown cleanup, and original-client reconnect after real standalone replacement. The directed case proves a long connection-scoped lease is reset rather than expiring naturally, then verifies mutex exclusion, release, and reacquire through both original clients. | Lock authorization denial remains excluded because the server does not yet implement the documented `SignType.LOCK` guard. |
+| `LockService` | `LockServiceJavaSdkITCase` | Covered | Verifies factory creation, distributed lock acquire/compete/release/reacquire lifecycle, repeated release boundary, expiration-based reacquire, unsupported lock type and missing key error mapping, null lock-instance SDK boundary, direct `remoteTryLock`/`remoteReleaseLock`, shutdown cleanup, and original-client reconnect after real standalone replacement. The directed case proves a long connection-scoped lease is reset rather than expiring naturally, then verifies mutex exclusion, release, and reacquire through both original clients. | Lock authorization denial is covered by `AuthEnabledJavaSdkITCase` through the server-applied `SignType.LOCK` write guard. The JUC `Lock` facade (`getReentrantLock`/`getNonReentrantLock`), watchdog renewal, and wait-queue notification lifecycle are still exercised by unit tests only and remain a standalone IT gap. |
 
 The Agent Discovery row also covers immediate current-snapshot Search availability through both
 gRPC and HTTP without a readiness error, followed by polling to the complete converged catalog.
+
+## Naming Cache And Subscription Recovery
+
+Cache and subscription scenarios are listed in the
+[NamingService matrix](JAVA_SDK_IT_SCENARIOS.md#namingservice).
+Client unit tests verify that cached reads complete without application-thread
+subscription RPCs while Redo is blocked, along with cache-miss and empty-cache
+boundaries, initial subscription failures, and cancelled intent.
+The shared standalone IT environment does not support controlled subscription RPC
+blocking. SDK ITs cover cache-use boundaries and recovery after a real server
+restart.
 
 ## Pending SDK Surfaces
 
@@ -222,6 +270,8 @@ Runtime `SkillService` downloads and subscribes to ZIP bytes, so its return valu
 listener, lifecycle and exception contracts are unchanged. External SDK coverage for the new
 field is in `test/maintainer-sdk-test` (`AiMaintainerServiceMaintainerSdkITCase`);
 legacy JSON deserialization is covered by `SkillSummaryTest` in `api`.
+The initial `NacosSkillEvent` callback is covered by `AiTransportResourceMatrixJavaSdkITCase`,
+including the ZIP bytes, published md5, and resolved version.
 
 ## Config detail schema impact (#15853)
 
@@ -501,3 +551,35 @@ The public SDK surface and coverage denominator are unchanged. The optional requ
 header is not exposed in SDK results; deterministic wire-capture UT verifies its
 emission and retry attribution. Standalone SDK IT verifies observable snapshot and
 Listener behavior rather than claiming to inspect server-side headers.
+
+## Config operation messages (#10978)
+
+The application ConfigService public methods are unchanged. Old application SDK publishes remain valid. ConfigHistoryDetailInfo exposes optional changeMessage; history-list models do not. Maintainer formal publish overloads carry the optional text, including when the API creates a config. Beta publish has no message overload. RPC transport accepts the optional addition parameter without changing ConfigService signatures.
+
+## A2A Skill security requirements (#15975, item 2)
+
+`A2aRadRoutingJavaSdkITCase.skillSecurityRequirementsSurviveRadQueryAndSubscription`
+verifies HTTP/gRPC facade release/query, native RAD query/conversion, both RAD-backed
+subscription APIs, changed/empty/removed declarations across latest Versions, independent
+Card requirements, caller isolation, and controlled invalid-POJO errors. Unit tests
+cover plain binding, Jackson 2/3, native descriptor preservation, descriptor-only RAD
+fingerprint changes, and identical-snapshot suppression. No legacy polling or 0.3 Skill
+behavior changes. Existing surface classifications and strict/effective totals remain unchanged.
+
+## Offline Agent request builders (#15975, optional adapter convenience)
+
+`AgentRequestBuilderJavaSdkITCase` covers the public `publishAgent()` and
+`registerEndpoints()` builder family through existing AgentService operations.
+The nine HTTP/gRPC/AUTO cases verify protocol-neutral and native A2A publication,
+Card defaults overridden by actual instance interfaces, per-interface tenant/version,
+priority, precise/range bindings, complete endpoint replacement, Watch changes,
+ordinary autoSubmit and basedOnVersion, and local failures without remote publication.
+Both default and Jackson 3 CI profiles run this class. API tests verify defensive copies,
+source order, malformed inputs and codec failures. Server regression tests retain four
+storage digests recorded before converter extraction, including 0.3/v1 Cards, duplicate
+addresses, metadata omission and URL/SERVICE ordering; client facade tests retain first-wins behavior.
+
+This is one Covered helper family (strict/effective scenario coverage both 1/1 = 100%);
+existing service-interface coverage totals stay unchanged. No HTTP endpoint, wire schema,
+old subscription or migration lifecycle is changed. Existing OpenAPI A2A publication and
+Maintainer/migration suites remain the HTTP and historical regression surfaces.

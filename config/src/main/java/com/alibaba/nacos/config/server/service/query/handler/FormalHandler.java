@@ -82,7 +82,7 @@ public class FormalHandler extends AbstractConfigQueryHandler {
         }
         if (content == null) {
             LOGGER.debug("Formal config content not found, dataId={}, group={}, tenant={}", dataId,
-                    group, tenant);
+                group, tenant);
             response.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND);
             return response;
         }

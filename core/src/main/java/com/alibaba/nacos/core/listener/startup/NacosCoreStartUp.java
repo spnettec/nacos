@@ -66,8 +66,6 @@ public class NacosCoreStartUp extends AbstractNacosStartUp {
     
     private static final String DEFAULT_FUNCTION_MODE = "All";
     
-    private static final String DERBY_DATABASE = "derby";
-    
     private static final String DEFAULT_DATASOURCE_PLATFORM = "";
     
     private static final String DATASOURCE_MODE_EXTERNAL = "external";
@@ -213,7 +211,7 @@ public class NacosCoreStartUp extends AbstractNacosStartUp {
         String platform = this.getDatasourcePlatform(env);
         boolean useExternalStorage =
             !DEFAULT_DATASOURCE_PLATFORM.equalsIgnoreCase(platform)
-                && !DERBY_DATABASE.equalsIgnoreCase(platform);
+                && !DatasourcePlatformUtil.isEmbeddedPlatform(platform);
         
         // must initialize after setUseExternalDB
         // This value is true in stand-alone mode and false in cluster mode

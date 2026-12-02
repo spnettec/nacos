@@ -88,7 +88,8 @@ selected dialect cannot be resolved, is disabled, or returns `null`/blank, the d
 its MySQL driver compatibility default. The built-in `mysql`, `postgresql`,
 `oracle`, and `derby` dialects provide `com.mysql.cj.jdbc.Driver`,
 `org.postgresql.Driver`, `oracle.jdbc.OracleDriver`, and
-`org.apache.derby.jdbc.EmbeddedDriver` respectively. Providing a default driver
+`org.apache.derby.jdbc.EmbeddedDriver` respectively, and the `h2` dialect provides
+`org.h2.Driver`. Providing a default driver
 does not bundle the driver jar; deployments must still place the driver on the
 classpath or under `${nacos.home}/plugins`. The driver compatibility fallback
 does not replace the selected dialect or relax its startup validation.
@@ -176,7 +177,15 @@ reading the selector again from the environment.
 When neither the standard selector nor its legacy alias is configured, the
 selection follows the server storage default: standalone mode and cluster mode
 with `-DembeddedStorage=true` select `derby`; ordinary cluster mode selects
-`mysql`. This implicit selection is also snapshotted at startup.
+`mysql`. This implicit selection is also snapshotted at startup. The `h2` selection is never implicit:
+it must be configured explicitly, in lower case, and is accepted only in standalone mode. Server
+processes check it at startup and reject `H2` or any other spelling of it, with a message that names the
+property. A console-only process does not run that check.
+
+Dialect type names and mapper data source names are matched exactly, as the plugin declares them. The
+configured selector is trimmed and used as written. A third-party plugin that declares its dialect type
+and the data source of its mapper in mixed case, such as `AcmeDB`, keeps working without a rename or a
+recompile when the selector spells the name the same way. The built-in dialects declare lower-case names.
 
 The persistence subsystem always makes this critical type active. If the requested dialect is
 disabled or missing, startup must fail explicitly and identify the selected dialect and selection
@@ -224,7 +233,7 @@ The stable datasource module settings are:
 | `nacos.plugin.datasource.db.url.{index}` | `db.url.{index}` | JDBC URL for every index from `0` to `num - 1`. |
 | `nacos.plugin.datasource.db.user[.{index}]` | `db.user[.{index}]` | Shared or per-index username. A missing index falls back to the shared value or index `0`. |
 | `nacos.plugin.datasource.db.password[.{index}]` | `db.password[.{index}]` | Shared or per-index password, with the same fallback rule as `user`. This value is sensitive. |
-| `nacos.plugin.datasource.db.pool.config.connection-timeout` | `db.pool.config.connectionTimeout` or kebab-case equivalent | Hikari connection timeout in milliseconds; default `3000` for external datasources and `10000` for embedded Derby. |
+| `nacos.plugin.datasource.db.pool.config.connection-timeout` | `db.pool.config.connectionTimeout` or kebab-case equivalent | Hikari connection timeout in milliseconds; default `3000` for external datasources and `10000` for embedded Derby and H2. |
 | `nacos.plugin.datasource.db.pool.config.validation-timeout` | `db.pool.config.validationTimeout` or kebab-case equivalent | Hikari validation timeout in milliseconds; default `10000`. |
 | `nacos.plugin.datasource.db.pool.config.idle-timeout` | `db.pool.config.idleTimeout` or kebab-case equivalent | Hikari idle timeout in milliseconds; default `600000`. |
 | `nacos.plugin.datasource.db.pool.config.maximum-pool-size` | `db.pool.config.maximumPoolSize` or kebab-case equivalent | Hikari maximum pool size; default `20`. |
@@ -247,7 +256,7 @@ values to override matching legacy values. The supported implementation surface
 is the Hikari JavaBean configuration accepted by the bundled version; only the
 stable subset listed above is a long-term Nacos configuration contract.
 
-When no connection timeout is configured, embedded Derby uses a longer default
+When no connection timeout is configured, embedded Derby and H2 use a longer default
 to tolerate local filesystem latency during database creation. An explicit
 canonical or legacy connection timeout overrides the default for the selected
 storage mode.
@@ -273,3 +282,21 @@ Implementations must:
 - preserve generated primary key behavior expected by repositories;
 - keep SQL function names behind `getFunction(functionName)`;
 - document database version requirements and migration requirements.
+
+### Optional config publish message compatibility (#10978 target design)
+
+Publish messages reuse the `change_message` property in history `ext_info` JSON
+without a new message column or index. Operation scope and data semantics follow
+the [Config Persistence And History Spec](../config/config-persistence-history-spec.md#publish-operation-messages).
+
+This capability adds no Mapper SPI or datasource plugin interface. Adapters
+preserve and return history extension properties, including unknown properties,
+under the existing contract. A plugin that filters or does not recognize the
+optional JSON property may omit it from history detail; config and history writes
+continue through the existing path. Validate `ext_info` preservation in built-in
+and third-party adapters.
+
+Degradation applies only to optional message data and does not change existing
+handling of missing mappers or SQL, connection, and transaction errors. Do not
+catch arbitrary persistence errors and republish config as a fallback. These are
+targets and acceptance requirements, not evidence of third-party plugin testing.
