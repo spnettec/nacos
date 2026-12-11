@@ -28,11 +28,8 @@ import org.springframework.context.annotation.Configuration;
  * in all deployment modes, including standalone console mode where the default package scan does not cover
  * the copilot package.
  *
- * <p>This configuration is guarded by two conditions:
- * <ul>
- *     <li>{@code nacos.copilot.enabled} must be {@code true} (fork 默认 {@code false}：其依赖 agentscope 硬编码 Jackson2，纯 Jackson3 构建下不可用)</li>
- *     <li>Deployment type must not be {@code server}</li>
- * </ul>
+ * <p>The fork requires explicit enablement because AgentScope uses Jackson 2. Server-only
+ * deployments do not register Copilot beans.
  *
  * @author nacos
  */
