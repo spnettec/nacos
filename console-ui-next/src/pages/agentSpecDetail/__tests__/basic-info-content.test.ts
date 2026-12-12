@@ -27,9 +27,11 @@ describe('AgentSpec detail basic info content', () => {
 
   it('guards the fallback detail reload so the page does not loop on missing version responses', () => {
     expect(DETAIL_SOURCE).toContain('if (!currentDetail || detailLoading || selectedVersion) {');
-    expect(DETAIL_SOURCE).toContain('const fallbackVersion = sortVersionsDescending(currentDetail.versions || [])[0]?.version;');
-    expect(DETAIL_SOURCE).toContain('if (fallbackVersion) {');
-    expect(DETAIL_SOURCE).toContain('setSelectedVersion(fallbackVersion);');
+    expect(DETAIL_SOURCE).toContain('const versions = sortVersionsDescending(currentDetail.versions || []);');
+    expect(DETAIL_SOURCE).toContain('versions.some(v => v.version === latestLabelled)');
+    expect(DETAIL_SOURCE).toContain(': versions[0]?.version;');
+    expect(DETAIL_SOURCE).toContain('if (defaultVersion) {');
+    expect(DETAIL_SOURCE).toContain('setSelectedVersion(defaultVersion);');
   });
 
   it('falls back to getVersion for resource content when detail.agentSpec is absent', () => {
@@ -67,7 +69,7 @@ describe('AgentSpec detail basic info content', () => {
     expect(DETAIL_SOURCE).toContain('<TabsContent value="overview">');
     expect(DETAIL_SOURCE).toContain('<Markdown remarkPlugins={[remarkGfm]}>');
     expect(DETAIL_SOURCE).toContain('{agentsContent}');
-    expect(DETAIL_SOURCE).toContain('className="flex min-h-[480px] flex-col overflow-hidden py-0 gap-0"');
+    expect(DETAIL_SOURCE).toContain('className="flex h-[580px] flex-col overflow-hidden py-0 gap-0"');
     expect(DETAIL_SOURCE).toContain('className="h-full min-h-0"');
     expect(DETAIL_SOURCE).toContain("t('common.versionLabels.noLabels')");
   });

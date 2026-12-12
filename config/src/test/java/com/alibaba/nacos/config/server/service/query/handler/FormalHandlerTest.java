@@ -131,7 +131,7 @@ class FormalHandlerTest {
     }
     
     @Test
-    public void handleDiskContentEmptyShouldFallbackToRepository() throws IOException {
+    public void handleMissingDiskContentShouldFallbackToRepository() throws IOException {
         ConfigInfoWrapper configInfo = new ConfigInfoWrapper();
         configInfo.setContent("mockContentFromRepository");
         
@@ -140,7 +140,7 @@ class FormalHandlerTest {
         when(configCache.getLastModifiedTs()).thenReturn(123456789L);
         when(configCache.getEncryptedDataKey()).thenReturn("mockEncryptedDataKey");
         when(cacheItem.getType()).thenReturn("mockType");
-        when(configDiskService.getContent("dataId", "group", "tenant")).thenReturn("");
+        when(configDiskService.getContent("dataId", "group", "tenant")).thenReturn(null);
         when(configInfoPersistService.findConfigInfo("dataId", "group", "tenant"))
             .thenReturn(configInfo);
         

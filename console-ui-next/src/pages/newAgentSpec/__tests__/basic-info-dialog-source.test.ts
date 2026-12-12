@@ -7,8 +7,13 @@ const SOURCE = fs.readFileSync(
   'utf-8',
 );
 
+const DETAIL_SOURCE = fs.readFileSync(
+  path.resolve(__dirname, '../../agentSpecDetail/index.tsx'),
+  'utf-8',
+);
+
 describe('AgentSpec editor basic info dialog source', () => {
-  it('includes label editing in the basic info dialog and persists labels on save', () => {
+  it('saves the description and persists changed draft labels', () => {
     expect(SOURCE).toContain("const [labels, setLabels] = useState<Record<string, string>>({});");
     expect(SOURCE).toContain("const [description, setDescription] = useState('');");
     expect(SOURCE).toContain('syncManifestDescription');
@@ -16,18 +21,19 @@ describe('AgentSpec editor basic info dialog source', () => {
     expect(SOURCE).toContain("placeholder={t('agentSpec.descriptionPlaceholder')}");
     expect(SOURCE).toContain('setDescription(trimmedDescription);');
     expect(SOURCE).toContain('content: syncManifestDescription(manifestFile.content, trimmedDescription),');
-    expect(SOURCE).toContain('<LabelEditor');
-    expect(SOURCE).toContain("showSaveButton={false}");
+    expect(SOURCE).toContain('if (JSON.stringify(labels) !== JSON.stringify(savedLabels)) {');
     expect(SOURCE).toContain('await agentSpecApi.updateLabels({');
   });
 
-  it('supports save-and-publish by saving the draft and then submitting it for review', () => {
+  it('opens the saved draft details for explicit submission', () => {
     expect(SOURCE).toContain("const [draftVersion, setDraftVersion] = useState('');");
     expect(SOURCE).toContain('const persistDraft = useCallback(async (showSaveToast = true) => {');
     expect(SOURCE).toContain('description,');
     expect(SOURCE).toContain('content: syncManifestDescription(manifestFile.content, description),');
-    expect(SOURCE).toContain('await agentSpecApi.submit({');
-    expect(SOURCE).toContain("t('agentSpec.saveAndPublish')");
+    expect(SOURCE).toContain('const result = await persistDraft(true);');
+    expect(SOURCE).toContain('encodeURIComponent(result.name)');
+    expect(DETAIL_SOURCE).toContain('onClick={() => handleSubmit(selectedVersion)}');
+    expect(DETAIL_SOURCE).toContain('await agentSpecApi.submit({ namespaceId, agentSpecName, version });');
   });
 
   it('keeps description state in sync with manifest.json edits', () => {

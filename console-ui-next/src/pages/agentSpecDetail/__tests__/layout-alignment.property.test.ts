@@ -176,9 +176,10 @@ describe('Property 2: 布局结构一致性 (Layout structure consistency)', () 
     ? skeletonSectionMatch[1]
     : '';
 
-  // Alternatively, find the content grid in the main return
+  // The loaded grid and right rail are both in the Overview panel.
   const contentGridSection = SOURCE.slice(
-    SOURCE.indexOf('Content Grid'),
+    SOURCE.indexOf('<TabsContent value="overview">'),
+    SOURCE.indexOf('<TabsContent value="resources">'),
   );
 
   it('should find the loading skeleton section', () => {

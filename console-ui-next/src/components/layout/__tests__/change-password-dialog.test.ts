@@ -58,7 +58,7 @@ describe('ChangePasswordDialog', () => {
 
   it('renders the change-password title using the shared i18n key', () => {
     expect(SOURCE).toContain("t('header.changePassword')");
-    expect(EN_LOCALE).toContain('"changePassword": "Modify Password"');
+    expect(JSON.parse(EN_LOCALE).header.changePassword).toBe('Change Password');
     expect(ZH_LOCALE).toContain('"changePassword": "修改密码"');
   });
 });

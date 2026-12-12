@@ -22,6 +22,7 @@ import com.alibaba.nacos.sys.env.EnvUtil;
 import org.springframework.core.env.Environment;
 
 import java.util.Locale;
+import java.util.function.Function;
 
 /**
  * get datasource platform util.
@@ -43,24 +44,7 @@ public class DatasourcePlatformUtil {
      * @return
      */
     public static String getDatasourcePlatform(String defaultPlatform) {
-        String platform = EnvUtil.getProperty(PersistenceConstant.DATASOURCE_DIALECT_TYPE_PROPERTY);
-        if (isUnresolved(platform)) {
-            platform = EnvUtil.getProperty(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY_NEW);
-        }
-        if (isUnresolved(platform)) {
-            platform = EnvUtil.getProperty(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY);
-        }
-        if (isUnresolved(platform)) {
-            platform = EnvUtil.getProperty(DATASOURCE_TYPE_PROPERTY);
-        }
-        if (isUnresolved(platform)) {
-            String dataSourceType = EnvUtil.getProperty(DATASOURCE_TYPE_PROPERTY);
-            if (StringUtils.isNotBlank(dataSourceType)
-                && !EMPTY_DATASOURCE_TYPE.equalsIgnoreCase(dataSourceType)) {
-                platform = EnvUtil.getProperty(dataSourceType + PLATFORM_PROPERTY_SUFFIX);
-            }
-        }
-        return normalizeDatasourcePlatform(platform, defaultPlatform);
+        return getDatasourcePlatform(EnvUtil::getProperty, defaultPlatform);
     }
     
     /**
@@ -70,23 +54,28 @@ public class DatasourcePlatformUtil {
      * @return datasource platform
      */
     public static String getDatasourcePlatform(Environment environment, String defaultPlatform) {
-        String platform =
-            environment.getProperty(PersistenceConstant.DATASOURCE_DIALECT_TYPE_PROPERTY);
+        return getDatasourcePlatform(environment::getProperty, defaultPlatform);
+    }
+    
+    private static String getDatasourcePlatform(Function<String, String> getProperty,
+        String defaultPlatform) {
+        String platform = getProperty.apply(PersistenceConstant.DATASOURCE_DIALECT_TYPE_PROPERTY);
+        if (!isUnresolved(platform)) {
+            String dialect = platform.trim();
+            return EMPTY_DATASOURCE_TYPE.equalsIgnoreCase(dialect) ? defaultPlatform : dialect;
+        }
+        platform = getProperty.apply(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY_NEW);
         if (isUnresolved(platform)) {
-            platform =
-                environment.getProperty(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY_NEW);
+            platform = getProperty.apply(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY);
         }
         if (isUnresolved(platform)) {
-            platform = environment.getProperty(PersistenceConstant.DATASOURCE_PLATFORM_PROPERTY);
+            platform = getProperty.apply(DATASOURCE_TYPE_PROPERTY);
         }
         if (isUnresolved(platform)) {
-            platform = environment.getProperty(DATASOURCE_TYPE_PROPERTY);
-        }
-        if (isUnresolved(platform)) {
-            String dataSourceType = environment.getProperty(DATASOURCE_TYPE_PROPERTY);
+            String dataSourceType = getProperty.apply(DATASOURCE_TYPE_PROPERTY);
             if (StringUtils.isNotBlank(dataSourceType)
                 && !EMPTY_DATASOURCE_TYPE.equalsIgnoreCase(dataSourceType)) {
-                platform = environment.getProperty(dataSourceType + PLATFORM_PROPERTY_SUFFIX);
+                platform = getProperty.apply(dataSourceType + PLATFORM_PROPERTY_SUFFIX);
             }
         }
         return normalizeDatasourcePlatform(platform, defaultPlatform);
