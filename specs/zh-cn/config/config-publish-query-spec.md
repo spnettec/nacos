@@ -37,6 +37,10 @@ Config 变更事件遵循
 
 CAS 发布必须比较请求携带的 `casMd5` 和已存储 md5。md5 不匹配表示资源冲突，不能覆盖已存储配置。
 
+正式 Config 更新时，省略 `configTags` 或 `desc` 保留对应字段的已有值，显式传入空字符串清空
+该字段，传入非空值则更新该字段。普通发布与 CAS 发布均独立处理这两个字段。CAS 冲突时保留原正文
+和元数据。
+
 ## 2. 删除
 
 删除正式 Config 会移除由 `namespaceId + group + dataId` 标识的资源，记录删除 trace，并发布
@@ -113,6 +117,11 @@ Executor 和队列边界由[任务执行规范](../design/foundation-task-execut
 - 克隆将选中的配置复制到目标 namespace，并可选择目标 group 或目标 dataId；
 - 克隆中的源配置 ID 只能在归一化后的源 namespace 内解析，克隆结果写入归一化后的目标
   namespace；缺省源 namespace 时默认等于目标 namespace，以保持同 namespace 克隆兼容；
+- 独立部署的 Console 保留 Admin 克隆响应中的业务码、消息和数据，包括 HTTP 200 中的业务失败；
+- Next Console 在两种部署模式下均展示克隆业务失败。克隆返回 `DATA_EMPTY` 时，界面使用
+  国际化文案提示找不到源配置，并建议刷新列表；
+- Maintainer SDK 的 `cloneConfigWithResult` 返回完整克隆结果；无法提供完整结果的实现返回
+  `SERVER_NOT_IMPLEMENTED`，已有返回 Map 的克隆方法保留原有语义。
 - 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容和加密语义。
 - 当导出通过存储 ID 选择配置时，导出结果必须限制在请求中归一化后的 `namespaceId` 内。
 - 当前导出 API 中的 `ids` 选择器属于已废弃并待移除的兼容路径；后续导出选择应基于

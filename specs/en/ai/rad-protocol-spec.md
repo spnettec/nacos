@@ -931,6 +931,225 @@ from its cached batch and sends the complete remaining Register request. If
 the remaining batch is empty, the Nacos binding sends a whole-publication
 deregistration for `namespaceId`, `agentName`, and `protocol`.
 
+### 13.5 AG-UI HTTP/SSE Declared Endpoint
+
+The Console AG-UI preset uses `protocol=ag-ui` and `transport=HTTP+SSE`. A
+consumer can therefore select the interface and transport with a Discover filter
+such as `{ "protocols": ["ag-ui"], "transports": ["HTTP+SSE"] }`. Its
+`AgentCallInterface` definition contains:
+
+```json
+{
+  "protocol": "ag-ui",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://agents.example.com/support/run"
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/support/run",
+      "transport": "HTTP+SSE"
+    }]
+  }]
+}
+```
+
+The full `/support/run` path is preserved in both the descriptor and Endpoint.
+After Discover, an AG-UI client can use that returned URI directly. `HttpAgent`
+prepares the `RunAgentInput`, sends it as an HTTP POST JSON body with
+`Accept: text/event-stream`, and exposes the response as AG-UI events:
+
+```ts
+import { HttpAgent } from "@ag-ui/client";
+
+const endpoint = result.callInterfaces[0]?.endpointSets
+  ?.find((set) => set.endpoints.length > 0)
+  ?.endpoints[0];
+if (!endpoint) {
+  throw new Error("No available AG-UI endpoint discovered");
+}
+const agent = new HttpAgent({ url: endpoint.uri });
+agent.subscribe({
+  onEvent: ({ event }) => console.log(event.type),
+});
+await agent.runAgent({ tools: [] });
+```
+
+This example covers only HTTP/SSE. Other AG-UI transports require their own
+protocol and transport mapping.
+
+### 13.6 OpenAI-compatible Chat Completions
+
+Publish version `1.0.0` of Agent `support` in `public` with the following
+[Console binding](./agent-management-spec.md#54-openai-compatible-chat-completions-console-binding).
+Replace the example URL with a trusted deployment you control.
+
+```json
+{
+  "protocol": "openai-chat-completions",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://gateway.example.com/team-a/v1/chat/completions",
+    "model": "support-bot",
+    "streaming": true
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://gateway.example.com/team-a/v1/chat/completions",
+      "transport": "HTTP"
+    }]
+  }]
+}
+```
+
+Discover with `filter.protocols=["openai-chat-completions"]`. The HTTP binding
+uses the singular query parameter `protocol`. An optional `transport=HTTP`
+filter matches both response modes. Check `nativeDescriptor.streaming` for
+streaming support.
+
+```http
+GET /nacos/v3/client/ai/agents?namespaceId=public&agentName=support&version=1.0.0&protocol=openai-chat-completions
+```
+
+In this Node.js example, `result` is the response's `data`. The descriptor retains
+the original URL. Use the first healthy endpoint in discovery order for both
+POSTs, including its canonical port and full path. If the descriptor omits
+`model`, the caller can set `CHAT_MODEL` if the deployment requires one.
+The example sends a second, streaming request only when the deployment
+explicitly advertises support. Only send caller-managed
+credentials to a trusted endpoint.
+
+```js
+const chatInterface = result.callInterfaces.find(item => item.protocol === "openai-chat-completions");
+const endpoint = chatInterface?.endpointSets.flatMap(set => set.endpoints)
+  .find(item => item.transport === "HTTP" && item.enabled && item.healthy);
+if (!endpoint) throw new Error("No available Chat Completions endpoint");
+
+const { model = process.env.CHAT_MODEL, streaming } = chatInterface.nativeDescriptor;
+const messages = [{ role: "user", content: "Hello" }];
+async function chat(body) {
+  const response = await fetch(endpoint.uri, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
+const reply = await chat({ model, messages });
+console.log(await reply.json());
+if (streaming === true) {
+  const response = await chat({ model, messages, stream: true });
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    process.stdout.write(chunk);
+  }
+}
+```
+
+### 13.7 ACP Registry Descriptor and Declared Endpoint
+
+The Console ACP preset uses `protocol=agent-client-protocol`. A consumer can
+select the interface with a Discover filter such as
+`{ "protocols": ["agent-client-protocol"] }`. A stdio-only imported registry
+entry has no callable declared Endpoint: its distribution metadata stays inside
+`nativeDescriptor.registry`, and Discover returns an empty `DECLARED` set
+instead of inventing an Endpoint from archive or package URLs.
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"]
+}
+```
+
+When the publisher explicitly configures a remote ACP transport, the descriptor
+adds `remote` and the adapter derives exactly one declared Endpoint from that
+pair. `protocolVersion` is the optional ACP wire-protocol version and is
+independent of the registry entry `version` (the agent release).
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "protocolVersion": "0.1.0",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    },
+    "remote": {
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }]
+  }]
+}
+```
+
+Remote configuration is explicit: both `uri` and `transport` are required
+together, no default transport is assumed, and only the provided remote URI
+becomes the declared Endpoint. Archive URLs and package names from
+`distribution` never become callable Endpoints. A consumer filters by protocol
+and either uses the discovered declared Endpoint or starts the distribution
+locally from `nativeDescriptor.registry`:
+
+```ts
+const callInterface = result.callInterfaces.find(
+  (item) => item.protocol === "agent-client-protocol",
+);
+if (!callInterface) {
+  throw new Error("No ACP Agent Call Interface discovered");
+}
+const declaredEndpoint = callInterface.endpointSets
+  ?.find((set) => set.source === "DECLARED")
+  ?.endpoints[0];
+if (declaredEndpoint) {
+  // Connect over the explicitly configured remote transport.
+  console.log(declaredEndpoint.uri, declaredEndpoint.transport);
+} else {
+  // Stdio-only: start the local agent from the registry distribution.
+  console.log(callInterface.nativeDescriptor.registry.distribution);
+}
+```
+
+Credential values and request headers are client configuration and MUST NOT be
+stored in the registry entry, `remote`, or Endpoint metadata. See the
+[ACP Registry format](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)
+and [ACP transports](https://agentclientprotocol.com/protocol/transports).
+
 Java binding: the shared Agent/RAD package, abstract field bases and concrete model boundaries
 follow [Agent API Spec — Java model binding](./agent-api-spec.md#java-model-binding).
 This organization does not rename protocol/schema concepts or change storage and discovery semantics.

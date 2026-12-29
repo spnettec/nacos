@@ -787,6 +787,214 @@ JSON Schema 只校验 Version Range 字符串的粗略语法，不能替代领�
 Register 请求；剩余 Batch 为空时，Nacos Binding 按 `namespaceId`、`agentName` 和
 `protocol` 发送整份 Publication 注销。
 
+### 13.5 AG-UI HTTP/SSE 声明 Endpoint
+
+Console 的 AG-UI 预设使用 `protocol=ag-ui` 和 `transport=HTTP+SSE`。消费者可在
+Discover 过滤条件中使用 `{ "protocols": ["ag-ui"], "transports": ["HTTP+SSE"] }`
+选择该接口和传输。其 `AgentCallInterface` 定义包含：
+
+```json
+{
+  "protocol": "ag-ui",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://agents.example.com/support/run"
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/support/run",
+      "transport": "HTTP+SSE"
+    }]
+  }]
+}
+```
+
+描述符和 Endpoint 都保留完整的 `/support/run` 路径。完成 Discover 后，AG-UI
+客户端可直接使用返回的 URI。`HttpAgent` 准备 `RunAgentInput`，以 HTTP POST JSON
+请求体和 `Accept: text/event-stream` 发起调用，并将响应暴露为 AG-UI 事件：
+
+```ts
+import { HttpAgent } from "@ag-ui/client";
+
+const endpoint = result.callInterfaces[0]?.endpointSets
+  ?.find((set) => set.endpoints.length > 0)
+  ?.endpoints[0];
+if (!endpoint) {
+  throw new Error("No available AG-UI endpoint discovered");
+}
+const agent = new HttpAgent({ url: endpoint.uri });
+agent.subscribe({
+  onEvent: ({ event }) => console.log(event.type),
+});
+await agent.runAgent({ tools: [] });
+```
+
+此示例仅覆盖 HTTP/SSE。其他 AG-UI 传输需要各自独立的 protocol 和 transport 映射。
+
+### 13.6 OpenAI-compatible Chat Completions
+
+在 `public` 命名空间中为 Agent `support` 发布 `1.0.0` 版本，使用以下
+[控制台绑定](./agent-management-spec.md#54-openai-compatible-chat-completions-console-绑定)。
+实测时将示例 URL 替换为自己控制的可信部署地址。
+
+```json
+{
+  "protocol": "openai-chat-completions",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://gateway.example.com/team-a/v1/chat/completions",
+    "model": "support-bot",
+    "streaming": true
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://gateway.example.com/team-a/v1/chat/completions",
+      "transport": "HTTP"
+    }]
+  }]
+}
+```
+
+使用 `filter.protocols=["openai-chat-completions"]` 执行 Discover。
+HTTP 绑定使用单数查询参数 `protocol`。可选的 `transport=HTTP` 过滤条件同时匹配
+普通和流式响应。调用方通过 `nativeDescriptor.streaming` 判断部署是否支持流式响应。
+
+```http
+GET /nacos/v3/client/ai/agents?namespaceId=public&agentName=support&version=1.0.0&protocol=openai-chat-completions
+```
+
+以下 Node.js 示例中的 `result` 为响应的 `data`。描述符保留原始 URL。
+两次 POST 都按发现顺序选择首个可用的健康端点，使用包含规范化端口和完整路径的 URI。
+如果描述符未指定 `model`，调用方可按部署要求设置 `CHAT_MODEL` 环境变量。
+示例先发送普通请求，仅当部署明确声明支持流式响应时再发送流式请求。
+调用方仅向可信端点发送自管凭据。
+
+```js
+const chatInterface = result.callInterfaces.find(item => item.protocol === "openai-chat-completions");
+const endpoint = chatInterface?.endpointSets.flatMap(set => set.endpoints)
+  .find(item => item.transport === "HTTP" && item.enabled && item.healthy);
+if (!endpoint) throw new Error("No available Chat Completions endpoint");
+
+const { model = process.env.CHAT_MODEL, streaming } = chatInterface.nativeDescriptor;
+const messages = [{ role: "user", content: "Hello" }];
+async function chat(body) {
+  const response = await fetch(endpoint.uri, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
+const reply = await chat({ model, messages });
+console.log(await reply.json());
+if (streaming === true) {
+  const response = await chat({ model, messages, stream: true });
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    process.stdout.write(chunk);
+  }
+}
+```
+
+### 13.7 ACP Registry 描述符与声明 Endpoint
+
+Console 的 ACP 预设使用 `protocol=agent-client-protocol`。消费者可以在
+Discover 过滤条件中使用 `{ "protocols": ["agent-client-protocol"] }` 选择该接口。
+纯 stdio 导入的 Registry 条目没有可调用声明 Endpoint：分发元数据保留在
+`nativeDescriptor.registry` 内，Discover 返回空的 `DECLARED` set，不会将归档地址或
+包地址转换 Endpoint。
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"]
+}
+```
+
+当发布者显式配置远程 ACP 传输时，描述符添加 `remote`，Adapter 从该组合派生恰好一个
+声明 Endpoint。`protocolVersion` 是可选的 ACP 线协议版本，与 Registry 条目的 `version`
+（Agent 发布版本）相互独立。
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "protocolVersion": "0.1.0",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    },
+    "remote": {
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }]
+  }]
+}
+```
+
+远程配置必须显式填写：`uri` 和 `transport` 需同时提供，不设默认 transport，只有提供的
+远程 URI 才成为声明 Endpoint。`distribution` 中的归档 URL 和包名永不成为可调用 Endpoint。
+消费者按 protocol 过滤后，可以使用发现到的声明 Endpoint，或基于
+`nativeDescriptor.registry` 在本地启动分发：
+
+```ts
+const callInterface = result.callInterfaces.find(
+  (item) => item.protocol === "agent-client-protocol",
+);
+if (!callInterface) {
+  throw new Error("No ACP Agent Call Interface discovered");
+}
+const declaredEndpoint = callInterface.endpointSets
+  ?.find((set) => set.source === "DECLARED")
+  ?.endpoints[0];
+if (declaredEndpoint) {
+  // 通过显式配置的远程传输连接。
+  console.log(declaredEndpoint.uri, declaredEndpoint.transport);
+} else {
+  // 纯 stdio：基于 Registry 分发信息在本地启动 Agent。
+  console.log(callInterface.nativeDescriptor.registry.distribution);
+}
+```
+
+凭据值和请求头属于客户端配置，不得保存到 Registry 条目、`remote` 或 Endpoint metadata。
+参见 [ACP Registry 格式](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)和
+[ACP 传输](https://agentclientprotocol.com/protocol/transports)。
+
 Java 绑定的统一 Agent/RAD 包、抽象字段基类和具体模型边界遵循
 [Agent API 规范 — Java 模型绑定](./agent-api-spec.md#java-模型绑定)。
 该组织方式不重命名协议/schema 概念，不改变存储或发现语义。

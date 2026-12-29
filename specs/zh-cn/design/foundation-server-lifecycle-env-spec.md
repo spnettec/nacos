@@ -175,10 +175,15 @@ Health、readiness、metrics 和 diagnostics 的可观测形态由
 
 ## 10. 实验性多 Context AOT
 
-Maven `native` 是显式启用的 Bootstrap 构建 profile：独立构建 JVM 准备所有选定 Context，
-编译生成的 Java，并纳入直接生成的字节码与资源。构建工具和测试依赖不得进入应用运行时。
-`release-native` 需要同时启用 `native`，打包适用于构建平台的 Bootstrap 可执行程序；普通
-构建和 JVM 启动脚本保持不变。插件实现、驱动及其 Native 元数据必须进入构建 classpath。
+Native Server 支持位于独立的 `nacos-native` Maven 模块。`bootstrap` 不包含 Native 专属代码与
+配置，保持原有标准启动和多 Context 编排；`nacos-native` 通过 Spring Boot 现有扩展机制接入（在
+`META-INF/spring.factories` 注册的 `SpringApplicationRunListener` 为每个应用源配置生成的初始化器和
+索引校验），不在 `bootstrap` 中暴露公共桥接。初始化器在运行监听器构造时选取，早于分配运行时资源的
+启动回调；索引一致性校验仍等待 Context 准备完成。Maven `native` 是 `nacos-native` 的显式 profile：
+独立构建 JVM 准备所有选定 Context，编译生成的 Java，并纳入直接生成的字节码与资源。构建工具和
+测试依赖不得进入应用运行时。`distribution` 的 `native` profile 依赖 `nacos-native`，而默认 JVM
+构建和发行包不会引入它。`release-native` 需要同时启用 `native`，打包适用于构建平台的可执行程序；
+普通构建和 JVM 启动脚本保持不变。插件实现、驱动及其 Native 元数据必须进入构建 classpath。
 内嵌 Derby 必须显式选择实验性运行时类加载，不能在默认构建中静默开启。
 
 AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须保持原有启动、条件 Bean、
@@ -211,22 +216,29 @@ AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须�
   JVM 的请求绑定逻辑，独立 Console 到 Native Server 的代理请求必须使用相同契约。
 - 内嵌 Derby 在运行时将 SQL 编译为新类；JVM AOT 可用不代表其能在不支持运行时类定义的传统
   Native Image 中使用。必须分别记录实测 GraalVM 版本及实验参数，不得为绕过该限制改变普通
-  JVM 的存储行为。详见 [AOT 实验说明](../../../bootstrap/README-AOT.md)。
+  JVM 的存储行为。详见 [AOT 实验说明](../../../native/README-AOT.md)。
 - 回归覆盖普通 JVM（含默认 merged）、JVM AOT、外部数据源插件和独立扩展协议端口。
   Native 编译成功、进程启动成功和接口成功是三个独立检查点，不得相互替代。嵌入式存储还必须
   保留数据重启，验证检查点/日志恢复及持久化认证，不得仅以空数据库首次启动作为验收依据。
+- 常规 CI 显式运行 `nacos-native` 的单元测试以及 RAT、Checkstyle、SpotBugs、Spotless 检查，
+  在 JVM 安装后以 MySQL 和默认 merged 部署执行一次 `prepare-package` AOT 构建，并检查现有
+  JVM 产物在 Native 准备期间保持不变且不包含 `nacos-native` 依赖、Native 构建辅助类或生成的
+  AOT 索引。`.github/workflows/native-it.yml` 中的 H2 单机 Native 集成测试覆盖完整 Native
+  构建、打包、启动及适用的 OpenAPI、Java SDK 和 Maintainer SDK 套件；常规 CI 不重复执行 H2
+  构建。非法参数、实验性 Derby、自定义插件、其他部署组合和启动脚本模拟由自定义配置的使用者
+  验证，生产构建保护保持不变。
 
 ### 10.1 内置可达性元数据
 
-Bootstrap 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构建无需操作者先对 Server 做追踪。
+`nacos-native` 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构建无需操作者先对 Server 做追踪。
 
-- 位置与格式。元数据是 Bootstrap 资源中 `META-INF/native-image/` 下一组 GraalVM 统一格式的
+- 位置与格式。元数据是 `nacos-native` 资源中 `META-INF/native-image/` 下一组 GraalVM 统一格式的
   `reachability-metadata.json`，每个归属方一个文件：
-  `com.alibaba.nacos/nacos-bootstrap` 存放 Nacos 自身构建的内容，每个第三方构件使用它自己的
+  `com.alibaba.nacos/nacos-native` 存放 Nacos 自身构建的内容，每个第三方构件使用它自己的
   `<groupId>/<artifactId>/<version>/` 目录，`jdk/runtime` 存放 JDK 的类。条目的归属方是 Native
   classpath 上包含该类或资源的 jar 所属的构件。目录上的版本号即该 jar 的版本，因此版本升级不可能
   静默复用另一个版本的条目。`native` profile
-  将这些文件作为 Bootstrap 类的一部分读取。普通 JVM 不得读取它们，JVM 产物契约也不得依赖它们。
+  将这些文件作为 `nacos-native` 类的一部分读取。普通 JVM 不得读取它们，JVM 产物契约也不得依赖它们。
 - 范围。覆盖静态分析和 Spring AOT 看不到的动态访问，对象为 `native` profile 逐个选定的插件（MySQL 与
   PostgreSQL 数据源插件及其驱动，以及默认的鉴权和控制插件）、gRPC payload 与模型类、SPI provider、资源与资源包，依据是独立 Server 的
   OpenAPI、Java SDK 和 Maintainer SDK 集成测试所实际执行的路径，以及这些测试覆盖不到、在各自独立
@@ -236,6 +248,13 @@ Bootstrap 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构�
   不适用于插件目录中的 jar）或 `nacos.native.metadata`，其支持情况必须单独验证和报告。Oracle 驱动还有
   额外要求：在驱动的再分发条款，以及驱动所支持的数据库版本（少于数据源插件支持的 Oracle 12c 及以后
   版本）明确之前，不支持带该驱动的 Native 构建。
+- 责任边界。Nacos 负责其内部实现和社区支持的默认组合所需的 Native 适配，使用户无需理解或修复这些
+  内部细节。上游元数据已覆盖的访问优先复用；上游未覆盖，或按 AOT 模型要求由应用提供元数据的访问，由
+  Nacos 在支持范围内保留必要的本地补充。用户负责自己的配置值和自定义构建选择：日志配置、插件、数据源
+  以及明确支持组合之外的实现由用户或扩展提供方提供并验证；Nacos 提供必要的构建接口和文档，说明哪些
+  选择需要重新构建、哪些值可以在运行时提供。选择受支持的配置并不意味着把内部适配缺口转给用户：例如
+  受支持的 `HikariConfig` setter 或默认日志实现缺少元数据，仍属于 Nacos 集成问题。替换默认日志实现或
+  扩展超出支持范围的日志行为属于自定义需求；Native 不承诺支持 JVM 上每一种日志配置方式。
 - 内容规则。条目来自在 Native 构建的同一 classpath 上追踪具有代表性的运行。追踪记录不到的条目来自
   exact 模式构建的缺失报告；对 tracing agent 不记录的查找（例如 protobuf 对生成消息及其 Builder 的
   访问器查找），则按产生这些查找的代码推导，并必须由 exact 模式构建和在同一份数据上重启 Native Server 来确认。只在集群中才会被
@@ -250,13 +269,15 @@ Bootstrap 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构�
 - 其他来源。这些文件只保存 Native 构建不会从别处得到的内容，避免同一登记保留两份，也避免来源
   变化后遗留过期条目。构建还会读取 Native classpath 上各 jar 内的 `META-INF/native-image`
   文件（`native-image.args` 排除的除外），以及同一构建中 AOT 生成器写出的文件。这些来源已完整提供的
-  条目不保留，只提供一部分的条目只保留其余部分。只有不带条件的条目才算已提供：带 `typeReached` 条件的
-  条目要等其条件类型被触达后才可用，而内置条目所服务的访问可能发生得更早。
+  条目不保留，只提供一部分的条目只保留其余部分。只有不带条件的条目才会在无需额外验证的情况下算作已提供：
+  带 `typeReached` 条件的条目要等其条件类型被触达后才可用，而内置条目所服务的访问可能发生得更早。带条件
+  的条目只有在完成“上游修复与本地移除”中的验证后才可替换本地条目。
 - 可达性元数据仓库。`native` profile 始终会把根 POM 的 `graalvm-reachability-metadata.version`
   所指定版本的 GraalVM 可达性元数据仓库加入 Native classpath。`native-maven-plugin` 只会把仓库加入
   它自己构建的 classpath，因此 profile 运行其 `add-reachability-metadata` 目标，并把输出放到
   Native classpath 上。该输出目录会在目标运行前删除，避免依赖或仓库版本变化后残留过期元数据。
-  这些文件不依赖它，也不把它当作来源，因为它给几乎所有条目都加了条件：仓库发布新版本无需改动这些文件。
+  这些文件不依赖它，也不把它当作自动替换本地条目的来源，因为它给几乎所有条目都加了条件：仓库发布
+  新版本无需改动这些文件。上游的等价替换仍须按“上游修复与本地移除”中的规则验证。
 - 条件。每个条目都带有取决于其归属方的 `typeReached` 条件。Nacos 自身与 JDK 的条目使用
   `com.alibaba.nacos.bootstrap.NacosBootstrap`，即 Server 入口类，它先于其他 Server 代码完成初始化。
   第三方构件的条目使用“让 Server 用到该构件”的类型，例如 Spring 家族以及由 Spring Boot 查找其类的库
@@ -266,8 +287,17 @@ Bootstrap 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构�
   构件，条件类必须是两者都会初始化的类型：集群中的节点在构建核心 context 时就创建 RPC 客户端，早于任何
   gRPC 服务端启动。条件类须经与 Server 一次运行的类加载与初始化顺序比对后才能采用。
   同一归属方的所有条目带有相同的条件。
-- 维护。依赖集合、插件 SPI provider、被反射序列化的模型类或反射代码路径发生变化时，必须刷新元数据并
-  重新验证 Native 可执行程序。刷新属于需要评审的源码变更，每个条目放进其归属方的文件。
+- 上游修复与本地移除。Nacos 可以在支持范围内先进行本地修复，不必等待上游接受或发布，也可以并行向上游
+  报告。报告发给真正负责缺口的项目：一般依赖缺口发给依赖库，由重打包或类迁移引入的缺口发给执行转换的
+  项目，适合共享维护的条目可以提交到 GraalVM 可达性元数据仓库。只针对 Nacos 使用方式的元数据不必被
+  上游接受。只有确认上游支持构成等价替换后，才移除本地条目：需要检查 Nacos 实际使用的依赖或元数据
+  仓库版本，确认它覆盖所需的类、成员和资源，并且其登记在相关访问发生时可用。对于带条件的元数据，还
+  必须在实际 Nacos 路径上验证条件在正确时机被触达；仅有相同类名不足以作为证据。移除本地补充前必须
+  验证受影响的场景。
+- 维护。依赖集合、插件 SPI provider、被反射序列化的模型类或反射代码路径发生变化时，必须在同一变更中
+  检查受影响的元数据，必要时刷新，并重新验证 Native 可执行程序。变更需要说明是否需要更新，并提供
+  相应的验证结果供评审。刷新属于需要评审的源码变更，每个条目放进其归属方的文件。CI 只验证它覆盖的
+  社区支持场景；一次成功的 CI 运行不能证明支持所有自定义组合。
 - 验收。通过对 Native 可执行程序运行独立 Server 集成测试来验收。可执行程序包含什么在构建时就已
   固定（数据源、AI 注册表开关、适配器、插件 jar、单机或集群模式），因此每个被验收的配置都是一个
   验证场景，在独立的构建上运行；套件无法覆盖的部分（AI 注册表、Kubernetes 同步、DNS 适配器、

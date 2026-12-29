@@ -297,6 +297,107 @@ Adapter 从 `nativeDescriptor` 派生并校验 `endpointSets[source=DECLARED].en
 表达。同一自然 Endpoint 多次出现时，第一次 descriptor 出现位置决定列表位置，而 native
 descriptor 仍由 canonical content 完整表达。
 
+### 5.3 AG-UI HTTP/SSE Console 绑定
+
+Next Console 为通过标准 `HttpAgent` HTTP Server-Sent Events（SSE）传输调用的
+Agent 提供 AG-UI 预设。该预设创建一个 `AgentCallInterface`，映射如下：
+
+| Agent 字段 | AG-UI HTTP/SSE 映射 |
+| --- | --- |
+| `protocol` | 规范 token `ag-ui`，同时用于 RAD `protocolsAny` 和 `protocols` 过滤。 |
+| `protocolVersion` | 省略；预设不推断 AG-UI 版本。 |
+| `descriptorMediaType` | `application/json`。 |
+| `nativeDescriptor` | `{ "url": "<完整运行 URL>" }`。 |
+| `endpointSets[source=DECLARED].endpoints[0].uri` | 同一个完整运行 URL，包括部署相关路径。 |
+| `endpointSets[source=DECLARED].endpoints[0].transport` | 规范 token `HTTP+SSE`，同时用于 RAD `transports` 过滤。 |
+
+运行 URL 必须是绝对的 `http` 或 `https` URI。相对 URL、user-info、fragment
+和非 HTTP scheme 均无效。Console 校验现有 Endpoint URI 约束，并在构造描述符和
+声明 Endpoint 时保留输入路径。二者是同一输入的两个投影，不得独立编辑。
+
+此预设仅覆盖使用 HTTP POST 和 SSE 响应的 AG-UI，不声明支持 AG-UI binary、
+Webhook 或 WebSocket 传输。`HttpAgent` 向此 URL 发送 `RunAgentInput` JSON 请求体，
+携带 `Accept: text/event-stream` 并读取 AG-UI 事件流。包括凭据在内的请求头属于
+客户端配置，此预设不得将其加入描述符或 Endpoint metadata。参见
+[AG-UI 架构](https://docs.ag-ui.com/concepts/architecture)和
+[`HttpAgent` 契约](https://docs.ag-ui.com/sdk/js/client/http-agent)。
+
+### 5.4 OpenAI-compatible Chat Completions Console 绑定
+
+Next Console 将一个 Chat Completions 部署映射为一个 `AgentCallInterface`。
+预设使用 `protocol=openai-chat-completions` 和 `descriptorMediaType=application/json`，
+省略 `protocolVersion`。
+
+| 输入 | 映射 |
+| --- | --- |
+| Chat Completions URL | 必填。将完整 HTTP(S) URL 同时写入 `nativeDescriptor.url` 和唯一的 DECLARED Endpoint 的 `uri`。 |
+| 模型 ID 或别名 | 去掉首尾空白后将模型名写入 `nativeDescriptor.model`。未填写时省略该字段，由调用方按需提供。 |
+| 流式支持 | `nativeDescriptor.streaming` 为 `true` 表示支持，为 `false` 表示明确不支持。支持情况未知时省略该字段。 |
+
+普通 JSON 响应和 SSE 流共用同一 POST 地址和 `transport=HTTP`。
+调用方通过请求字段 `stream: true` 选择流式响应。来源顺序默认为
+`[DECLARED, RUNTIME]`，也可调换。
+
+URL 遵循第 5.2 节的 Endpoint URI 约束。保留网关路径和非敏感查询参数，
+不要求或自动追加路径后缀。URL、描述符和 Endpoint metadata 均不得包含凭据。
+调用方在发起请求时自行提供凭据。控制台不探测远程服务。
+
+仅在预设可无损表达已有接口时回显为预设，允许服务端规范化 Endpoint URI 和补齐默认值。
+含扩展描述符、其他传输类型、多个端点或自定义端点属性的接口保留 Custom 编辑方式。
+仅修改草稿说明并保存时，必须保留描述符、来源顺序和声明端点配置，包括优先级、权重和元数据。
+参见 [RAD 示例](./rad-protocol-spec.md#136-openai-compatible-chat-completions)。
+
+### 5.5 Agent Client Protocol（ACP）Registry Console 绑定
+
+Next Console 提供 Agent Client Protocol（ACP）预设，用于从 ACP Registry 索引导入单条
+Agent 条目。`agent-client-protocol` 是存储模型和 RAD 过滤使用的协议 token；Console 展示为
+`ACP`。本绑定不覆盖已并入 A2A 的 Agent Communication Protocol（#14804）。
+
+该预设创建一个 `AgentCallInterface`，映射如下：
+
+| Agent 字段 | ACP Registry 映射 |
+| --- | --- |
+| `protocol` | 规范 token `agent-client-protocol`，同时用于 RAD `protocolsAny` 和 `protocols` 过滤。 |
+| `protocolVersion` | 可选的 ACP 线协议版本，与 Registry 条目 `version`（Agent 发布版本）相互独立；留空时省略。 |
+| `descriptorMediaType` | `application/json`。 |
+| `nativeDescriptor` | `{ "registry": <registry entry>, ... }`。条目保留 `id`、`name`、`version`、`distribution` 及其他未知字段；仅显式配置远程时添加 `remote`。 |
+| `endpointSets[source=DECLARED].endpoints` | 纯 stdio 条目省略；显式配置远程调用时，包含恰好一个由 `nativeDescriptor.remote` 派生的 Endpoint。 |
+| `endpointSourceOrder` | 由用户选择声明优先或运行时优先。 |
+
+导入单条条目时，使用 Registry `id` 预填 `agentName`，允许单独调整；未手动修改时
+预填值跟随 Registry `id`，手动修改后继续编辑条目 JSON 会保留手填名称。预览与提交共用 Nacos
+身份约束：1～64 个可打印 ASCII 字符（0x20～0x7E），且不能全为空格。Registry `name` 用作 `displayName`，
+预览与提交按服务端 128 个 Unicode 码点的展示名限制校验其码点数；原始条目（包括 `id` 和 `name`）
+保持不变。`version` 投影为 Agent Version，`description` 投影为 Agent 描述。可选的 `protocolVersion`
+遵循服务端 1～64 个非空白可打印 ASCII 字符（0x21～0x7E）约束，留空时省略。
+之后修改 Agent Version 时不会改写条目 version：Console 会提示警告，并将两者独立保存。
+粘贴整个 Registry 索引、数组、非对象 JSON、缺少 `id`、`name`、`version` 或 `distribution`
+的条目、非法语义化版本，以及不含受支持分发方式（`binary`、`npx` 或 `uvx`）的条目，
+都会给出明确可操作的校验错误。每个 binary 平台必须提供非空字符串 `archive`（绝对 URI）
+与 `cmd`；校验错误明确指出平台及字段，即使存在其他可用分发方式也不会跳过。
+
+ACP Registry 的分发信息不是可调用 Endpoint 信息。归档 URL、包名、可执行文件路径、参数和
+环境变量保留在 `nativeDescriptor.registry` 内，不得转换为声明 Endpoint。纯 stdio 条目因此
+没有声明 Endpoint，客户端基于 Registry 描述符在本地启动分发。
+
+远程调用是面向显式暴露 ACP 远程传输部署的可选扩展。发布者必须同时填写 `remote.uri` 和
+`remote.transport`，或同时留空；不设默认传输协议。填写后，Console 按现有 Endpoint URI 和
+transport 规则校验，并从该组合派生 `endpointSets[source=DECLARED].endpoints`。两种表达
+不得独立编辑。只有显式提供的远程 URI 才能成为声明 Endpoint；归档地址和包地址永不成为
+Endpoint。
+
+已有自定义 `agent-client-protocol` 配置只有在可无损回填时才自动使用 ACP 预设：协议 token
+精确匹配、JSON descriptor media type、descriptor 仅含 `registry` 和可选 `remote`、Registry
+条目合法、endpoint source order 合法，并且要么没有 `endpointSets`（纯 stdio），要么恰好
+有一个与 remote 配置匹配的声明 Endpoint。其余配置继续在 Custom 模式编辑；仅修改草稿说明
+后重新保存时，保留原 descriptor 和 Endpoint 表达。未编辑的 Custom 接口直接复用完整原始
+定义，包括 Endpoint 优先级、权重、metadata、健康状态、bindings 和来源集合信息。
+
+Registry 条目、`remote` 和 Endpoint metadata 中不得保存凭据、token 或其他敏感信息。参见
+[ACP Registry 格式](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)和
+[ACP 传输](https://agentclientprotocol.com/protocol/transports)。
+
+
 ## 6. 管控面读取模型
 
 管控 API 使用有界视图，而不是一个无界聚合对象：
@@ -409,7 +510,7 @@ Descriptor、extension 和 Endpoint metadata 不得包含明文 credential。审
 | `registrationType=SERVICE` | Runtime-first 来源顺序。 |
 | Runtime A2A endpoint version | `runtimeVersion` 和精确 `[version]` range。 |
 
-首个实现只支持 A2A protocol，因此旧 A2A latest 和通用 Agent latest 使用同一个 label。
+A2A 兼容 facade 只支持 A2A protocol，因此旧 A2A latest 和通用 Agent latest 使用同一个 label。
 Adapter 根据 native descriptor 和适用的 Endpoint 投影重建旧查询 DTO。URL 形态读取使用
 declared 地址，service 形态读取使用 runtime 地址；不存在 runtime 地址时使用 declared 地址
 作为兼容后备。

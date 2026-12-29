@@ -23,6 +23,10 @@ the affected operations, parser/Controller fields, defaults, binding boundaries,
 clone source READ / target WRITE checks, and compatibility scope. These scenarios
 strengthen existing surface rows; classifications and coverage totals are unchanged.
 
+`ConfigConsoleApiOpenApiITCase` verifies that namespace list and detail count
+only configurations in the exact namespace after publication and deletion,
+including when two namespace IDs differ only by an underscore and a hyphen.
+
 This registry records which Nacos HTTP APIs are covered by
 `test/openapi-test` integration tests and where to find the scenario matrix for
 each API surface. It is meant for maintainers and agents to quickly locate
@@ -133,7 +137,7 @@ liveness probe available, and verifies that requests to the independent ARD
 port cannot inherit a Nacos authorization header. The guard complements rather
 than replaces the functional scenario rows. The live
 [authorization operation registry](AUTHORIZATION_OPERATION_COVERAGE.md) maps all
-395 production `@Secured` methods in 57 Controllers to direct tests or reviewed
+397 production `@Secured` methods in 57 Controllers to direct tests or reviewed
 parser/resource-equivalence groups and is checked against source by
 `ModuleAuthorizationITCase`.
 
@@ -183,6 +187,13 @@ cases cover canonical names and request visibility; offline/disabled Artifact li
 verifies the separate ARD port against the same shared index, including singular
 Agent catalog entries, A2A/Nacos representation selection and filtering,
 latest-Version eligibility, facets, and exact Version/digest artifacts.
+
+The [ARD 1.0 scenario matrix](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#proposed-ard-10-scenarios)
+and [test design](ARD_V1_TEST_DESIGN.md) track a proposed direct upgrade of these
+operations in [#16226](https://github.com/alibaba/nacos/issues/16226). The
+3.3.2 proposal keeps discovery limited to the current `latest` version per
+resource. No 1.0 tests have been implemented. The five current ARD rows and
+their strict and effective coverage remain unchanged.
 
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
@@ -242,7 +253,9 @@ unit tests cover actual disk round trips; they do not prove cross-OS migration
 or all-filesystem writability. Batch delete and export-by-id scenarios verify
 that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
-namespace before writing to the target namespace. Config, history, and capacity
+namespace before writing to the target namespace. The clone Console API tests
+also verify that a deleted source returns a business failure with zero writes.
+Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
 migration paths, including empty-tenant storage migration and legacy
 `config_info_beta` / `config_info_tag` old-table migration, are not counted as
@@ -257,6 +270,12 @@ server-side version generation. They also cover the batch upload compatibility
 fields `succeeded` and `failed`, plus per-item `success`, `errorCode`, and
 `errorMessage` in `results`. Contract-only field changes do not alter the
 scenario-row totals above.
+
+The Console Skill draft scenario also checks ZIP downloads after creating and
+updating an unmarked text resource with a non-whitelisted extension. It covers
+plain text that happens to be valid Base64, canonical encoding of explicitly
+marked input, custom metadata on version reads, and rejection of malformed
+Base64 without replacing the previous draft files.
 
 Skill draft update and upload-overwrite rows on both Admin and Console surfaces
 create content with a resource file, replace the draft without that file, and
@@ -273,6 +292,15 @@ covered by service tests because the standalone suite does not install a
 deterministic publish pipeline that can create those states. Service tests also
 verify that a terminal result marked `historical=true` remains an idempotent
 `reviewing` submit because it belongs to a previous review cycle.
+
+Skill, Prompt, and AgentSpec Admin and Console scenarios also assert that
+version-level `/online` and `/offline` reject `draft` versions with HTTP 400
+and `PARAMETER_VALIDATE_ERROR` without mutating version status. Rejecting
+`reviewing` and `reviewed` versions, rejecting null/unknown statuses, and
+verifying that rejected Skill toggles do not write `SkillIndexManifest` remain
+covered by focused service tests (`AiResourceManagerTest` and
+`SkillOperationServiceImplTest`) because the standalone suite does not install a
+deterministic publish pipeline to seed those intermediate states.
 
 AI Agent, AgentSpec, Prompt, and Skill deletion success and post-delete absence
 remain covered by the existing Admin and Console rows. Storage-provider failure,
@@ -538,17 +566,23 @@ run in both merged and independent Console deployments; independent mode additio
 that the Console-to-Server Maintainer call uses the configured server identity for the internal
 delegation instead of applying the target Admin API's unrelated resource permission.
 
-Agent/MCP visibility coverage: the existing Agent Admin, Agent Console and MCP rows include independent scope updates and default PUBLIC creation. `AiResourceVisibilityOpenApiITCase` strengthens those rows with auth-enabled non-owner READ/WRITE and explicit grant/revoke tests; it does not add a new counted API surface. Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
+Agent/MCP/Prompt visibility coverage: the existing Agent Admin, Agent Console, MCP and Prompt
+rows include independent scope updates. `AiResourceVisibilityOpenApiITCase` strengthens those
+rows with auth-enabled non-owner READ/WRITE, explicit grant/revoke, denied scope updates that
+leave the stored scope unchanged, and runtime reads; it does not add a new counted API surface.
+Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs
+cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
 
 `AiVisibilityAccountMatrixOpenApiITCase` adds a cross-cutting
 [account/scope matrix](AI_VISIBILITY_ACCOUNT_MATRIX.md) over the existing five AI resource
 surfaces. This diagnostic suite requires `nacos.test.visibility.matrix.enabled=true` and is
 not counted as passing coverage when disabled in ordinary CI. It separates ordinary API
 permission from explicit visibility grants and records
-anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels and deletion.
-PUBLIC Prompt fixtures are blocked by the current HTTP contract. Failed scenarios remain
-failures, and unexecuted lifecycle or Console combinations are not marked covered. Existing
-surface counts, classifications and strict/effective coverage totals remain unchanged.
+anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels, scope
+transitions and deletion. PUBLIC Prompt fixtures use the Prompt scope API and are no longer
+blocked. Failed scenarios remain failures, and unexecuted lifecycle or Console combinations
+are not marked covered. Existing surface counts, classifications and strict/effective coverage
+totals remain unchanged.
 
 The [2026-10-28 execution](AI_VISIBILITY_ACCOUNT_MATRIX_RESULTS.md) recorded 59 passing,
 4 failing and 7 blocked account combinations. PRIVATE MCP Client Search failed for four
@@ -556,9 +590,10 @@ authorized identities; Agent draft creation returned intermittent 500 responses 
 successful focused reruns. These findings are retained rather than counted as passing coverage.
 An explicitly authorized offline Derby fixture experiment then passed all seven PUBLIC Prompt
 combinations and 43 checks, bringing the combined matrix to 66 passing and four failing rows.
-This manual fixture coverage does not remove the ordinary IT's PUBLIC Prompt preparation gap.
-Its administrator grant-revocation cleanup returned 403; isolated leftover grants/roles were
-removed and verified separately, with the cleanup exception retained in the execution report.
+That fixture experiment has been superseded by the Prompt scope HTTP API; the matrix now
+prepares PUBLIC Prompt through the supported contract. Its administrator grant-revocation
+cleanup returned 403; isolated leftover grants/roles were removed and verified separately,
+with the cleanup exception retained in the execution report.
 
 Skill frontmatter (#15345) is covered on Admin and Console lists through draft
 creation/update, draft deletion, publish and version online/offline transitions.
