@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.config.server.service.dump;
 
+import com.alibaba.nacos.common.task.NacosTaskProcessor;
 import com.alibaba.nacos.common.utils.MD5Utils;
 import com.alibaba.nacos.config.server.manager.TaskManager;
 import com.alibaba.nacos.config.server.model.CacheItem;
@@ -33,7 +34,9 @@ import com.alibaba.nacos.config.server.utils.GroupKey2;
 import com.alibaba.nacos.persistence.datasource.DataSourceService;
 import com.alibaba.nacos.persistence.datasource.DynamicDataSource;
 import com.alibaba.nacos.plugin.datasource.constants.CommonConstant;
+import com.alibaba.nacos.sys.env.Constants;
 import com.alibaba.nacos.sys.env.EnvUtil;
+import com.alibaba.nacos.sys.utils.InetUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,16 +45,21 @@ import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -76,9 +84,19 @@ class DumpProcessorTest {
     MockedStatic<DynamicDataSource> dynamicDataSourceMockedStatic;
     
     MockedStatic<EnvUtil> envUtilMockedStatic;
+
+    ConfigurableEnvironment previousEnvironment;
+
+    String previousNacosHomePath;
     
     @BeforeEach
     void init() throws Exception {
+        // The worker has no access to the test thread's static Mockito mocks.
+        previousEnvironment = EnvUtil.getEnvironment();
+        previousNacosHomePath = (String) ReflectionTestUtils.getField(EnvUtil.class, "nacosHomePath");
+        EnvUtil.setNacosHomePath(System.getProperty("user.home"));
+        EnvUtil.setEnvironment(new MockEnvironment().withProperty(Constants.IP_ADDRESS, "127.0.0.1"));
+        InetUtils.getSelfIP();
         dynamicDataSourceMockedStatic = Mockito.mockStatic(DynamicDataSource.class);
         envUtilMockedStatic = Mockito.mockStatic(EnvUtil.class);
         when(EnvUtil.getNacosHome()).thenReturn(System.getProperty("user.home"));
@@ -116,8 +134,13 @@ class DumpProcessorTest {
         ((TaskManager) ReflectionTestUtils.getField(dumpService, "dumpAllTaskMgr")).close();
         dynamicDataSourceMockedStatic.close();
         envUtilMockedStatic.close();
-        ConfigDiskServiceFactory.getInstance().clearAll();
-        ConfigDiskServiceFactory.getInstance().clearAllGray();
+        try {
+            ConfigDiskServiceFactory.getInstance().clearAll();
+            ConfigDiskServiceFactory.getInstance().clearAllGray();
+        } finally {
+            EnvUtil.setNacosHomePath(previousNacosHomePath);
+            EnvUtil.setEnvironment(previousEnvironment);
+        }
         
         Field[] declaredFields = ConfigDiskServiceFactory.class.getDeclaredFields();
         for (Field filed : declaredFields) {
@@ -182,15 +205,25 @@ class DumpProcessorTest {
     
     @Test
     void testStaleRemoveEventReloadsLatestPersistedConfig() throws Exception {
-        String dataId = "staleRemoveDataId";
+        assertStaleRemoveReloads(false);
+    }
+
+    @Test
+    void testCoalescedStaleRemoveAndUpdateReloadLatestPersistedConfig() throws Exception {
+        assertStaleRemoveReloads(true);
+    }
+
+    private void assertStaleRemoveReloads(boolean coalesceUpdate) throws Exception {
+        String dataId = coalesceUpdate ? "coalescedRemoveDataId" : "staleRemoveDataId";
         String group = "staleRemoveGroup";
         String tenant = "staleRemoveTenant";
+        String oldContent = "oldContent";
         String content = "latestContent";
         long latestModified = 200L;
         String groupKey = GroupKey2.getKey(dataId, group, tenant);
         
         try {
-            assertTrue(ConfigCacheService.dump(dataId, group, tenant, content, latestModified,
+            assertTrue(ConfigCacheService.dump(dataId, group, tenant, oldContent, 150L,
                 "text", "encryptedKey"));
             ConfigInfoWrapper latestConfig = new ConfigInfoWrapper();
             latestConfig.setDataId(dataId);
@@ -203,22 +236,43 @@ class DumpProcessorTest {
             Mockito.when(configInfoPersistService.findConfigInfo(dataId, group, tenant))
                 .thenReturn(latestConfig);
             
-            DumpConfigHandler handler = new DumpConfigHandler(dumpService);
-            handler.onEvent(ConfigDumpEvent.builder().dataId(dataId).group(group)
-                .namespaceId(tenant).lastModifiedTs(100L).handleIp("127.0.0.1").remove(true)
-                .build());
-            handler.onEvent(ConfigDumpEvent.builder().dataId(dataId).group(group)
-                .namespaceId(tenant).content(content).lastModifiedTs(latestModified)
-                .handleIp("127.0.0.1").remove(false).build());
-            
             TaskManager taskManager =
                 (TaskManager) ReflectionTestUtils.getField(dumpService, "dumpTaskMgr");
-            assertEquals(1, taskManager.size());
-            assertTrue(taskManager.await(5, TimeUnit.SECONDS));
+            ReentrantLock taskLock = (ReentrantLock) ReflectionTestUtils.getField(taskManager, "lock");
+            NacosTaskProcessor processor = taskManager.getProcessor(groupKey);
+            CountDownLatch completed = new CountDownLatch(1);
+            DumpConfigHandler handler = new DumpConfigHandler(dumpService);
+
+            // Prevent the background worker from dequeuing until coalescing has been checked.
+            taskLock.lock();
+            try {
+                taskManager.setDefaultTaskProcessor(task -> {
+                    boolean result = processor.process(task);
+                    if (result) {
+                        completed.countDown();
+                    }
+                    return result;
+                });
+                handler.onEvent(ConfigDumpEvent.builder().dataId(dataId).group(group)
+                    .namespaceId(tenant).lastModifiedTs(100L).handleIp("127.0.0.1").remove(true)
+                    .build());
+                if (coalesceUpdate) {
+                    handler.onEvent(ConfigDumpEvent.builder().dataId(dataId).group(group)
+                        .namespaceId(tenant).content(content).lastModifiedTs(latestModified)
+                        .handleIp("127.0.0.1").remove(false).build());
+                }
+                assertEquals(1, taskManager.size());
+            } finally {
+                taskLock.unlock();
+            }
+            // Removing a task from the pending queue is not equivalent to processing it.
+            assertTrue(completed.await(5, TimeUnit.SECONDS));
+            verify(configInfoPersistService).findConfigInfo(dataId, group, tenant);
             
             CacheItem cacheItem = ConfigCacheService.getContentCache(groupKey);
             assertEquals(MD5Utils.md5Hex(content, "UTF-8"), cacheItem.getConfigCache().getMd5());
             assertEquals(latestModified, cacheItem.getConfigCache().getLastModifiedTs());
+            assertEquals(content, ConfigDiskServiceFactory.getInstance().getContent(dataId, group, tenant));
         } finally {
             ConfigCacheService.remove(dataId, group, tenant);
         }
