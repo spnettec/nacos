@@ -84,18 +84,20 @@ class DumpProcessorTest {
     MockedStatic<DynamicDataSource> dynamicDataSourceMockedStatic;
     
     MockedStatic<EnvUtil> envUtilMockedStatic;
-
+    
     ConfigurableEnvironment previousEnvironment;
-
+    
     String previousNacosHomePath;
     
     @BeforeEach
     void init() throws Exception {
         // The worker has no access to the test thread's static Mockito mocks.
         previousEnvironment = EnvUtil.getEnvironment();
-        previousNacosHomePath = (String) ReflectionTestUtils.getField(EnvUtil.class, "nacosHomePath");
+        previousNacosHomePath =
+            (String) ReflectionTestUtils.getField(EnvUtil.class, "nacosHomePath");
         EnvUtil.setNacosHomePath(System.getProperty("user.home"));
-        EnvUtil.setEnvironment(new MockEnvironment().withProperty(Constants.IP_ADDRESS, "127.0.0.1"));
+        EnvUtil
+            .setEnvironment(new MockEnvironment().withProperty(Constants.IP_ADDRESS, "127.0.0.1"));
         InetUtils.getSelfIP();
         dynamicDataSourceMockedStatic = Mockito.mockStatic(DynamicDataSource.class);
         envUtilMockedStatic = Mockito.mockStatic(EnvUtil.class);
@@ -207,12 +209,12 @@ class DumpProcessorTest {
     void testStaleRemoveEventReloadsLatestPersistedConfig() throws Exception {
         assertStaleRemoveReloads(false);
     }
-
+    
     @Test
     void testCoalescedStaleRemoveAndUpdateReloadLatestPersistedConfig() throws Exception {
         assertStaleRemoveReloads(true);
     }
-
+    
     private void assertStaleRemoveReloads(boolean coalesceUpdate) throws Exception {
         String dataId = coalesceUpdate ? "coalescedRemoveDataId" : "staleRemoveDataId";
         String group = "staleRemoveGroup";
@@ -238,11 +240,12 @@ class DumpProcessorTest {
             
             TaskManager taskManager =
                 (TaskManager) ReflectionTestUtils.getField(dumpService, "dumpTaskMgr");
-            ReentrantLock taskLock = (ReentrantLock) ReflectionTestUtils.getField(taskManager, "lock");
+            ReentrantLock taskLock =
+                (ReentrantLock) ReflectionTestUtils.getField(taskManager, "lock");
             NacosTaskProcessor processor = taskManager.getProcessor(groupKey);
             CountDownLatch completed = new CountDownLatch(1);
             DumpConfigHandler handler = new DumpConfigHandler(dumpService);
-
+            
             // Prevent the background worker from dequeuing until coalescing has been checked.
             taskLock.lock();
             try {
@@ -272,7 +275,8 @@ class DumpProcessorTest {
             CacheItem cacheItem = ConfigCacheService.getContentCache(groupKey);
             assertEquals(MD5Utils.md5Hex(content, "UTF-8"), cacheItem.getConfigCache().getMd5());
             assertEquals(latestModified, cacheItem.getConfigCache().getLastModifiedTs());
-            assertEquals(content, ConfigDiskServiceFactory.getInstance().getContent(dataId, group, tenant));
+            assertEquals(content,
+                ConfigDiskServiceFactory.getInstance().getContent(dataId, group, tenant));
         } finally {
             ConfigCacheService.remove(dataId, group, tenant);
         }

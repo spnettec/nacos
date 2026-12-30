@@ -177,23 +177,22 @@ Visibility API workflows are now all `Covered` in the unified OpenAPI module.
 External protocol adaptors are tracked separately from the Nacos API coverage
 totals because they run in independent web contexts. The ARD adaptor currently
 has two covered scenario rows and three partial rows (strict 40%, effective 70%,
-counted separately from Nacos API totals). The new host manifest is validated
-against the pinned v0.91 schema, followed to nonempty public Agent Search and
-exact Version/digest Artifact retrieval, and checked under both
-anonymous policies and invalid credentials. Legacy catalogs cover 105 public
-resources and namespace isolation; the former `DAUTH-F03` cross-type cases are now active.
+counted separately from Nacos API totals). Both well-known URLs serve the
+pinned ARD 1.0 catalog. Tests follow each to a nonempty Agent Search and an
+exact artifact download and check anonymous policy and invalid credentials.
+The legacy namespace catalog covers 105 resources and namespace isolation.
+The former `DAUTH-F03` cross-type cases are active.
 Private MCP recall and visibility have dedicated HTTP coverage. MCP discovery-to-Artifact
 cases cover canonical names and request visibility; offline/disabled Artifact lifecycle remains pending. Its standalone HTTP suite publishes canonical resources through the main-server Admin APIs and then
 verifies the separate ARD port against the same shared index, including singular
 Agent catalog entries, A2A/Nacos representation selection and filtering,
 latest-Version eligibility, facets, and exact Version/digest artifacts.
 
-The [ARD 1.0 scenario matrix](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#proposed-ard-10-scenarios)
-and [test design](ARD_V1_TEST_DESIGN.md) track a proposed direct upgrade of these
-operations in [#16226](https://github.com/alibaba/nacos/issues/16226). The
-3.3.2 proposal keeps discovery limited to the current `latest` version per
-resource. No 1.0 tests have been implemented. The five current ARD rows and
-their strict and effective coverage remain unchanged.
+The [ARD 1.0 scenario matrix](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#ard-10-scenarios)
+and [test design](ARD_V1_TEST_DESIGN.md) cover [#16226](https://github.com/alibaba/nacos/issues/16226).
+The upgrade retains only `latest` per resource. Coverage includes exact version filters,
+JSONPath, legacy conversion, List totals, token recovery and authorization changes.
+The five ARD rows and their strict and effective coverage remain unchanged.
 
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
@@ -251,12 +250,18 @@ budget. Platform cases are skipped when their required server properties are
 absent. API checks cover persistence/query and controlled errors, while config
 unit tests cover actual disk round trips; they do not prove cross-OS migration
 or all-filesystem writability. Batch delete and export-by-id scenarios verify
-that storage IDs remain scoped by the requested namespace, and clone
-scenarios verify that storage IDs are resolved only within the requested source
-namespace before writing to the target namespace. The clone Console API tests
-also verify that a deleted source returns a business failure with zero writes.
-Config, history, and capacity
-responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
+that storage IDs remain scoped by the requested namespace. Config archive tests
+verify tag preservation through Admin and Console export and import, including
+tag filtering after a mixed-tag archive, clearing tags on overwrite from a new
+untagged export, and preserving existing tags when tags are omitted or YAML null.
+Admin and Console import tests reject archives with too many or too long tags
+before any config is written, including mixed valid and invalid entries, and
+verify ordered duplicate-tag removal on insert and overwrite.
+Clone scenarios verify that storage IDs are resolved only within the requested
+source namespace and that overwriting a target preserves its tags. The clone
+Console API tests verify that a deleted source returns a business failure with
+zero writes. Config, history, and capacity responses also verify that storage
+IDs remain JSON strings. Removed pre-3.0 compatibility
 migration paths, including empty-tenant storage migration and legacy
 `config_info_beta` / `config_info_tag` old-table migration, are not counted as
 missing OpenAPI IT coverage.
@@ -453,8 +458,29 @@ tags, exact-any capabilities, and MCP protocol filtering. Validation coverage
 includes unknown types, malformed cursors, query/limit bounds, numbered-page
 bounds, default namespace, and successful empty results.
 
+## Copilot console configuration write gate (#16202)
+
+The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no routes or
+coverage totals change. The default external-server profile verifies JSON boolean
+`data.writeEnabled=false`, masked credentials and connection status on GET, and
+HTTP 403 / `40001` (`API_FUNCTION_DISABLED`) with deployment migration guidance
+for valid field and selection-only patches. The stored document and runtime
+status exposed by GET must remain unchanged after each denial. Default fixtures
+restore storage through the generic Config API without calling the gated save.
+GET error handling and SSE validation remain in the default run.
+
+The legacy write and save-time validation cases now require an explicit test JVM
+opt-in, `nacos.test.copilot.console-config-write-enabled=true`, paired with an
+external server started with `nacos.copilot.console-config-write-enabled=true`.
+That run verifies `data.writeEnabled=true`, successful persistence/activation,
+selection and masking, and that writes still require authorization when console
+auth is enabled. The standard CI run does not execute these opt-in cases. A
+separate auth-enabled compatibility execution in `.github/workflows/it-new.yml`
+is recommended. See the [scenario matrix and commands](CONSOLE_API_TEST_SCENARIOS.md#copilot-configuration-write-gate-16202).
+
 ## Copilot Step4 configuration contract (#16061)
 
+This section records the historical Step4 validation before the #16202 split.
 The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no HTTP
 surface or coverage percentage is added. The external-client cases now assert
 patch-only stored JSON (no deployment/default backfill), preservation of seeded
@@ -888,7 +914,8 @@ rows without changing the Nacos API-surface totals. Private-index coverage is tr
 | Enabled empty result bypass | Same IT with server enhancement enabled and `-Dnacos.test.ard.relevance.empty-status=bypassed` |
 | Jev protocol, invalid scores/IDs, 429, no retry | `JevRelevanceProviderTest`, deterministic local HTTP stub |
 | Concurrent batches, timeout/cancel, node saturation, all-or-nothing fallback | `AiResourceRelevanceFilterTest` |
-| Threshold, stable order/score, empty continuation, fallback boundary, currentness, cursor binding | `AiResourceSearchRelevanceTest` |
+| Threshold, stable order and score, empty continuation, multi-window Explore fallback, currentness and version binding | `AiResourceSearchRelevanceTest` |
+| A page size change within a scoring window keeps Search aligned with Explore, including the next window | `AiResourceSearchRelevanceTest.continuationUsesTheSameScoringWindowsAsExplore` |
 | Header propagation and no JSON field leakage | `ArdSearchControllerTest` |
 
 The paid-provider success path is not a prerequisite for standalone IT. Deterministic provider
@@ -963,8 +990,8 @@ strict/effective coverage totals, API paths, and storage mechanisms are unchange
 
 The existing five adaptor surface rows additionally cover Registry-scoped identity
 through `ArdAdaptorOpenApiITCase.testConfiguredTrustDeclaration`. Default CI verifies
-omission and `testResourceIdentityDimensionsAreUnsupported` verifies 400 responses for
-unavailable resource identity filters/facets (aliases, full IRIs and legacy filters).
+omission and `testPublisherAndInvalidJsonPaths` checks empty publisher buckets,
+unavailable internal fields and 400 responses for invalid paths or legacy inputs.
 Configured standalone deployments cover recognized matches, unknown/custom hints,
 missing or malformed Registry publisher, identity mismatch and malformed authority.
 Only manifest and catalogs containing the Registry reject bad Registry configuration
