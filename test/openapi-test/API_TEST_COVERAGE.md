@@ -196,8 +196,10 @@ The five ARD rows and their strict and effective coverage remain unchanged.
 
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
-built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts. It
-verifies definitions, legacy aliases, effect modes, effective values, source
+built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts.
+Both Admin and Console verify the temporary `token.fingerprint.required`
+setting, including its empty alias list and default and effective values.
+The suite verifies definitions, legacy aliases, effect modes, effective values, source
 metadata, API-side secret masking, plugin-type execution/criticality metadata,
 critical disable rejection, exclusive restart-only selection, and OIDC restart-only update
 rejection. It also verifies local-only runtime mutation and empty-map source
@@ -228,7 +230,10 @@ mapping and cache branches.
 
 Config scenario rows cover the current 3.3 Config model. Blank or omitted
 namespace inputs are expected to use `public`, and beta/tag gray behavior is
-verified through the current gray model. The existing Config Admin publish row
+verified through the current gray model. The Config Admin and Console import
+cases assert `DATA_EMPTY` for missing uploads and `METADATA_ILLEGAL` for missing,
+empty, or malformed archive metadata in the V3 result envelope.
+The existing Config Admin publish row
 retains ordinary create-or-update publish and matching/stale `casMd5` header
 scenarios. Stale CAS retains existing HTTP 500 / `RESOURCE_CONFLICT` without
 changing stored content or metadata.

@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import javax.crypto.spec.SecretKeySpec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,18 @@ class NacosSignatureAlgorithmTest {
         assertEquals("HS256", NacosSignatureAlgorithm.HS256.getAlgorithm());
         assertEquals("HmacSHA256", NacosSignatureAlgorithm.HS256.getJcaName());
         assertEquals(jwt.split("\\.")[0], NacosSignatureAlgorithm.HS256.getHeader());
+    }
+    
+    @Test
+    void testPasswordFingerprintSurvivesSignedPayloadRoundTrip() throws AccessException {
+        NacosJwtPayload payload = new NacosJwtPayload();
+        payload.setSub("nacos");
+        payload.setExp(TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()) + 60L);
+        String legacyJwt = NacosSignatureAlgorithm.HS256.sign(payload, key);
+        assertNull(NacosSignatureAlgorithm.verify(legacyJwt, key).getPasswordFingerprint());
+        payload.setPwd("fixture-fingerprint");
+        String jwt = NacosSignatureAlgorithm.HS256.sign(payload, key);
+        assertEquals("fixture-fingerprint", NacosSignatureAlgorithm.verify(jwt, key).getPasswordFingerprint());
     }
     
     @Test

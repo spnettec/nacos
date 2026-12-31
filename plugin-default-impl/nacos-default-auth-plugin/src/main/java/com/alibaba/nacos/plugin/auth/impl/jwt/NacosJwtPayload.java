@@ -28,6 +28,8 @@ public class NacosJwtPayload {
     
     private long exp = System.currentTimeMillis() / 1000L;
     
+    private String pwd;
+    
     public String getSub() {
         return sub;
     }
@@ -44,9 +46,21 @@ public class NacosJwtPayload {
         this.exp = exp;
     }
     
+    public String getPwd() {
+        return pwd;
+    }
+    
+    public void setPwd(String pwd) {
+        this.pwd = pwd;
+    }
+    
     @Override
     public String toString() {
-        return "{\"sub\":\"" + escapeJson(sub) + "\",\"exp\":" + exp + "}";
+        String payload = "{\"sub\":\"" + escapeJson(sub) + "\",\"exp\":" + exp;
+        if (pwd != null) {
+            payload += ",\"pwd\":\"" + escapeJson(pwd) + "\"";
+        }
+        return payload + "}";
     }
     
     private String escapeJson(String value) {
